@@ -115,6 +115,18 @@ serversView:
   recommendedEmptyLabel:
     value: To see recommended server locations, turn off the VPN.
     comment: Label for recommended server list when the list is empty
+  unavailableLocationsLabel:
+    value: Unavailable locations
+    comment: Collapsible section header at the bottom of the country list, grouping countries that cannot be used with the currently selected obfuscation method.
+  unavailableLocationsDescription:
+    value: No server in these countries supports the selected obfuscation method.
+    comment: Explanation shown under the "Unavailable locations" section header in the server list.
+  unavailableCitiesLabel:
+    value: Unavailable cities
+    comment: Collapsible section header inside a country, grouping the cities of that country that cannot be used with the currently selected obfuscation method.
+  unavailableCitiesDescription:
+    value: No server in these cities supports the selected obfuscation method.
+    comment: Explanation shown under the "Unavailable cities" section header inside a country in the server list.
 
 languageView:
   searchPlaceholder:
