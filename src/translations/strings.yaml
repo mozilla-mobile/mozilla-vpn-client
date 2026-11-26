@@ -372,6 +372,9 @@ settings:
   obfuscationLwoOverPort53Body:
     value: Combines the benefits of LWO and port 53.
     comment: LWO is an acronym, it should NOT be translated.
+  obfuscationNotSupportedBySelectedLocation:
+    value: Not supported by your selected location
+    comment: Header in the Obfuscation settings above the obfuscation methods that no server in the selected location supports.
   appExclusionTitle: Excluded apps
   appExclusionDisabledConflict:
     value: It’s not possible to use the Excluded apps feature because of a conflict with other software on the device.
