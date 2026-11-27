@@ -137,12 +137,15 @@ Item {
                                 return;
                             }
                             else if (multiHopEntryServer[0] === "") {
-                                // Choose a random entry server when switching to multihop
+                                // Choose a random entry server when switching to multihop.
+                                // Recommendations only include cities offering the selected
+                                // obfuscation method.
                                 var best = VPNRecommendedLocationModel.recommendedLocationsRaw(2);
-                                if ((best[0].country != multiHopExitServer[0]) || (best[0].name != multiHopExitServer[1])) {
-                                    multiHopEntryServer = [best[0].country, best[0].name, best[0].localizedName];
-                                } else {
-                                    multiHopEntryServer = [best[1].country, best[1].name, best[1].localizedName];
+                                for (let i = 0; i < best.length; i++) {
+                                    if ((best[i].country != multiHopExitServer[0]) || (best[i].name != multiHopExitServer[1])) {
+                                        multiHopEntryServer = [best[i].country, best[i].name, best[i].localizedName];
+                                        break;
+                                    }
                                 }
                             }
                         }
