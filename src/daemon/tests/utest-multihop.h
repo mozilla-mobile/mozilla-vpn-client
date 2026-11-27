@@ -17,4 +17,7 @@ class TestMultihop : public TestDaemon {
 
   void entryRouteFailure();
   void exitRouteFailure();
+
+  void switchExitServer();
+  void switchBothServers();
 };

@@ -8,6 +8,7 @@
 #include <QCoreApplication>
 #include <QHostAddress>
 #include <QObject>
+#include <QSet>
 #include <QStringList>
 
 #include "interfaceconfig.h"
@@ -25,9 +26,11 @@ class WireguardUtils : public QObject {
     PeerConfig(const QString& pubkey = QString()) : m_pubkey(pubkey) {};
     QString m_pubkey;
     QHostAddress m_address;
-    QList<IPAddress> m_allowedips;
+    QSet<IPAddress> m_allowedips;
     int m_port = 51820;
     bool m_multihop = false;
+
+    bool isValid() const { return !m_pubkey.isEmpty(); };
   };
 
   class PeerStatus : public PeerConfig {

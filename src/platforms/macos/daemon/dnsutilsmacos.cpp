@@ -47,6 +47,14 @@ void DnsUtilsMacos::dnsManagerStdoutReady() {
 bool DnsUtilsMacos::updateResolvers(const QString& ifname,
                                     const QList<QHostAddress>& resolvers) {
   Q_UNUSED(ifname);
+  
+  // If the process is already running, terminate it first.
+  if (m_dnsManagerProcess.state() == QProcess::NotRunning) {
+    m_dnsManagerProcess.terminate();
+    if (!m_dnsManagerProcess.waitForFinished()) {
+      m_dnsManagerProcess.kill();
+    }
+  }
 
   // Prepare the process arguments.
   QStringList args;

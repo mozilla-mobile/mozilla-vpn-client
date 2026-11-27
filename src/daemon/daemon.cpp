@@ -73,16 +73,12 @@ bool Daemon::activate(const InterfaceConfig& config) {
   // At the end, if the activation succeds, the `connected` signal is emitted.
   // If the activation abort's for any reason `the `activationFailure` signal is
   // emitted.
-  logger.debug() << "Activating interface.";
-  auto emit_failure_guard = qScopeGuard([this] {
-    deactivate(false);
-    emit activationFailure();
-  });
-
   // Only supporting single-hop for now - will fix in a followup commit.
   WireguardUtils::PeerConfig peer(config.m_serverPublicKey);
   peer.m_port = config.m_serverPort;
-  peer.m_allowedips = config.m_allowedIPAddressRanges;
+  for (const IPAddress& ip : config.m_allowedIPAddressRanges) {
+    peer.m_allowedips.insert(ip);  
+  }
   peer.m_multihop = !config.m_multihopPublicKey.isEmpty();
   peer.m_address = chooseAddress({config.m_serverIpv4AddrIn, config.m_serverIpv6AddrIn});
   if (peer.m_address.isNull()) {
@@ -90,54 +86,28 @@ bool Daemon::activate(const InterfaceConfig& config) {
     return false;
   }
 
-  if (!m_connections.isEmpty()) {
+  if (wgutils()->interfaceExists()) {
     if (supportServerSwitching(config)) {
       logger.debug() << "Already connected. Server switching supported.";
-
-      if (!switchServer(config)) {
-        return false;
-      }
-
-#if defined(MZ_MACOS)
-      // macOS restores the resolvers by terminating the DNS manager process,
-      // so they must be reverted before a new configuration can be applied
-      // (see https://mozilla-hub.atlassian.net/browse/VPN-7752)
-      if (!dnsutils()->restoreResolvers()) {
-        return false;
-      }
-#endif
-
-      // Elsewhere updateResolvers() replaces the configuration in place.
-      // Reverting first would expose the physical link's DNS until it lands
-      if (!maybeUpdateResolvers(config)) {
-        return false;
-      }
-
-      bool status = run(Switch, config);
-      logger.debug() << "Connection status:" << status;
-      if (status) {
-        m_connections[peer.m_pubkey] = peer;
-        m_awaiting.append(peer.m_pubkey);
-        m_handshakeTimer.start(HANDSHAKE_POLL_MSEC);
-        m_config = config;
-        emit_failure_guard.dismiss();
-        return true;
-      }
-      return false;
+      return switchServer(config);
     }
 
+    // Otherwise, if server switching is not supported, perform a full interface
+    // teardown and proceed as if it were a normal connection activation.
     logger.warning() << "Already connected. Server switching not supported.";
     if (!deactivate(false)) {
       return false;
     }
-
-    Q_ASSERT(m_connections.isEmpty());
-    if (activate(config)) {
-      emit_failure_guard.dismiss();
-      return true;
-    }
-    return false;
   }
+
+  // At the end, if the activation succeds, the `connected` signal is emitted.
+  // If the activation abort's for any reason `the `activationFailure` signal is
+  // emitted.
+  logger.debug() << "Activating interface.";
+  auto emit_failure_guard = qScopeGuard([this] {
+    deactivate(false);
+    emit activationFailure();
+  });
 
   // Bring up the wireguard interface if not already done.
   if (!wgutils()->interfaceExists()) {
@@ -193,8 +163,13 @@ bool Daemon::activate(const InterfaceConfig& config) {
       logger.error() << "Multihop peer creation failed";
       return false;
     }
+
     // The rest of the connection activation will take place after we get a
-    // connected signal from the multihop peer.
+    // connected signal from the multihop entry peer.
+    m_multihop = config.m_multihopPublicKey;
+    connect(this, &Daemon::multihopConnected, this,
+            [this, peer]() { wgutils()->updatePeer(peer); },
+            Qt::SingleShotConnection);
   }
   // Apply obfuscation to the peer.
   else if (!activateObfuscator(config, peer)) {
@@ -269,8 +244,8 @@ bool Daemon::activateObfuscator(const InterfaceConfig& config,
 bool Daemon::activateMultihop(const InterfaceConfig& config) {
   WireguardUtils::PeerConfig peer(config.m_multihopPublicKey);
   peer.m_port = config.m_multihopPort;
-  peer.m_allowedips.append(IPAddress(config.m_serverIpv4AddrIn));
-  peer.m_allowedips.append(IPAddress(config.m_serverIpv6AddrIn));
+  peer.m_allowedips.insert(IPAddress(config.m_serverIpv4AddrIn));
+  peer.m_allowedips.insert(IPAddress(config.m_serverIpv6AddrIn));
   peer.m_address = chooseAddress({config.m_multihopIpv4AddrIn, config.m_multihopIpv6AddrIn});
   if (peer.m_address.isNull()) {
     logger.debug() << "Multihop server is unreachable via any route";
@@ -290,31 +265,20 @@ bool Daemon::activateMultihop(const InterfaceConfig& config) {
     return false;
   }
 
-  // set routing
+  // update routes and give ownership of the routes to the exit server.
   for (const IPAddress& ip : peer.m_allowedips) {
     if (!wgutils()->updateRoutePrefix(ip)) {
       logger.debug() << "Multihop routing failed for"
                      << logger.sensitive(ip.toString());
       return false;
     }
-    m_routes.insert(ip, peer.m_pubkey);
+    m_routes.insert(ip, config.m_serverPublicKey);
   }
 
   m_connections[peer.m_pubkey] = peer;
   m_awaiting.append(peer.m_pubkey);
   m_handshakeTimer.start(HANDSHAKE_POLL_MSEC);
   return true;
-}
-
-void Daemon::finishMultihop() {
-  if (!m_connections.contains(m_config.m_serverPublicKey)) {
-    return;
-  }
-
-  WireguardUtils::PeerConfig peer = m_connections.value(m_config.m_serverPublicKey);
-  if (!wgutils()->updatePeer(peer)) {
-    logger.error() << "Peer creation failed.";
-  }
 }
 
 bool Daemon::maybeUpdateResolvers(const InterfaceConfig& config) {
@@ -336,6 +300,12 @@ bool Daemon::maybeUpdateResolvers(const InterfaceConfig& config) {
 
 bool Daemon::deactivate(bool emitSignals) {
   Q_ASSERT(wgutils() != nullptr);
+  logger.info() << "deactivate";
+
+  // Disconnect everything from the multihopConnected signal in case some kind
+  // of multihop connection is in progress.
+  QObject::disconnect(this, &Daemon::multihopConnected, nullptr, nullptr);
+  m_multihop = QString();
 
   // Deactivate the main interface.
   if (!m_connections.isEmpty()) {
@@ -412,15 +382,61 @@ bool Daemon::supportServerSwitching(const InterfaceConfig& config) const {
 bool Daemon::switchServer(const InterfaceConfig& config) {
   Q_ASSERT(wgutils() != nullptr);
 
-  // Only supporting single-hop for now - will fix in a followup commit.
-  logger.debug() << "Switching server";
-  Q_ASSERT(!m_connections.isEmpty());
-  const WireguardUtils::PeerConfig& oldPeer = m_connections.first();
-
   WireguardUtils::PeerConfig peer(config.m_serverPublicKey);
   peer.m_port = config.m_serverPort;
-  peer.m_allowedips = config.m_allowedIPAddressRanges;
+  for (const IPAddress& ip : config.m_allowedIPAddressRanges) {
+    peer.m_allowedips.insert(ip);
+  }
   peer.m_multihop = !config.m_multihopPublicKey.isEmpty();
+
+  // If the server switch requires a change of mutlihop entry server, then
+  // create the new peer and defer the rest of the switch for later, once the
+  // entry peer finishes connecting.
+  if (peer.m_multihop && !m_connections.contains(config.m_multihopPublicKey)) {
+    // Create a new entry peer.
+    logger.debug() << "Switching multihop" << logger.keys(config.m_multihopPublicKey);
+    WireguardUtils::PeerConfig entryPeer(config.m_multihopPublicKey);
+    entryPeer.m_port = config.m_multihopPort;
+    entryPeer.m_allowedips.insert(IPAddress(config.m_serverIpv4AddrIn));
+    entryPeer.m_allowedips.insert(IPAddress(config.m_serverIpv6AddrIn));
+    entryPeer.m_address = chooseAddress({config.m_multihopIpv4AddrIn, config.m_multihopIpv6AddrIn});
+    if (!wgutils()->updatePeer(entryPeer)) {
+      logger.error() << "Server switch failed to create multihop entry peer";
+      return false;
+    }
+
+    // Resume the server switch after the entry server connects.
+    m_multihop = entryPeer.m_pubkey;
+    connect(this, &Daemon::multihopConnected, this,
+            [this, config]() { switchServer(config); },
+            Qt::SingleShotConnection);
+
+    m_connections[entryPeer.m_pubkey] = entryPeer;
+    m_awaiting.append(entryPeer.m_pubkey);
+    m_handshakeTimer.start(HANDSHAKE_POLL_MSEC);
+    return true;
+  } else if (peer.m_multihop) {
+    // Otherwise, the entry peer already exists, we just need to add/update
+    // routes to the exit server and maybe update obfuscator settings.
+    auto entryPeer = m_connections.value(config.m_multihopPublicKey);
+    entryPeer.m_allowedips.insert(IPAddress(config.m_serverIpv4AddrIn));
+    entryPeer.m_allowedips.insert(IPAddress(config.m_serverIpv6AddrIn));
+    if (!wgutils()->updatePeer(entryPeer)) {
+      logger.error() << "Server switch failed to update multihop entry peer";
+      return false;
+    }
+
+    // TODO: Upon cleanup, we should revisit the m_allowedips list to remove
+    // entries pointing to the old exit server.
+    m_connections[entryPeer.m_pubkey] = entryPeer;
+  }
+
+  // TODO: In the case of a multihop connection, I am not sure that it is
+  // possible to switch only the entry server, as we would need to renegotiate
+  // the exit hop as well. In this case we probably need to drop the exit
+  // server to force a renegotiation using the new routes.
+  logger.debug() << "Switching server" << logger.keys(peer.m_pubkey);
+  Q_ASSERT(!m_connections.contains(peer.m_pubkey));
 
   QStringList serverAddrs;
   serverAddrs.append(config.m_serverIpv4AddrIn);
@@ -431,44 +447,92 @@ bool Daemon::switchServer(const InterfaceConfig& config) {
     return false;
   }
 
+  // Run the daemon event hook.
+  bool status = run(Switch, config);
+  if (!status) {
+    return false;
+  }
+
   if (!activateObfuscator(config, peer)) {
     logger.error() << "Failed to start obfuscator on switch"
                    << config.m_obfuscationMethod;
     return false;
   }
 
-  // Activate the new peer and its routes.
+  // Update and take ownership of any routes to the entry server.
+  if (peer.m_multihop) {
+    IPAddress entryIpv4Addr(config.m_serverIpv4AddrIn);
+    if (wgutils()->updateRoutePrefix(entryIpv4Addr)) {
+      m_routes.insert(entryIpv4Addr, peer.m_pubkey);
+    }
+
+    IPAddress entryIpv6Addr(config.m_serverIpv6AddrIn);
+    if (wgutils()->updateRoutePrefix(entryIpv6Addr)) {
+      m_routes.insert(entryIpv6Addr, peer.m_pubkey);
+    }
+
+    // TODO: If updatePeer() fails, this could be a mess to unwind as we should
+    // probably make an effort to return ownership of these routes back to
+    // whatever they were before.
+  }
+
+  // Activate the new peer and its routes. After this, we have applied an
+  // irreversible configuration change, so the only path from here is to
+  // continue with the switch.
   if (!wgutils()->updatePeer(peer)) {
-    logger.error()
-        << "Server switch failed to update the peer wireguard config";
+    logger.error() << "Server switch failed to update the wireguard peer";
     return false;
   }
 
-  for (const IPAddress& ip : config.m_allowedIPAddressRanges) {
-    if (!wgutils()->updateRoutePrefix(ip)) {
-      logger.error() << "Server switch failed to update the routing table";
-      break;
+  // Update the routing table and take ownership of any routes that changed.
+  for (const IPAddress& ip : peer.m_allowedips) {
+    if (wgutils()->updateRoutePrefix(ip)) {
+      m_routes.insert(ip, peer.m_pubkey);
+    } else {
+      logger.error() << "Server switch failed to update multihop entry routes";
     }
   }
 
-  // Remove routing entries for the old peer.
-  for (const IPAddress& ip : oldPeer.m_allowedips) {
-    if (!config.m_allowedIPAddressRanges.contains(ip)) {
-      wgutils()->deleteRoutePrefix(ip);
-    }
+  // updateResolvers() replaces the configuration in place.
+  // Reverting first would expose the physical link's DNS until it lands
+  if (!maybeUpdateResolvers(config)) {
+    logger.error() << "Server switch failed to update DNS resolvers";
   }
 
-  // Remove the old peer if it is no longer necessary.
-  if (config.m_serverPublicKey != oldPeer.m_pubkey) {
-    if (!wgutils()->deletePeer(oldPeer)) {
-      return false;
-    }
-    m_connections.remove(oldPeer.m_pubkey);
+  // Cleanup the old peer(s) and save the updated config.
+  garbageCollectPeer(m_config.m_serverPublicKey);
+  if (!m_config.m_multihopPublicKey.isEmpty() &&
+      (m_config.m_multihopPublicKey != config.m_multihopPublicKey)) {
+    garbageCollectPeer(m_config.m_multihopPublicKey);
   }
 
+  m_config = config;
   m_connections[peer.m_pubkey] = peer;
   m_awaiting.append(peer.m_pubkey);
+  m_handshakeTimer.start(HANDSHAKE_POLL_MSEC);
   return true;
+}
+
+void Daemon::garbageCollectPeer(const QString& pubkey) {
+  // Drop the wireguard peer.
+  WireguardUtils::PeerConfig peer = m_connections.take(pubkey);
+  if (peer.isValid()) {
+    wgutils()->deletePeer(peer);
+  }
+
+  // Drop any routes owned by the peer.
+  QHash<IPAddress,QString> retain;
+  for (auto i = m_routes.begin(); i != m_routes.end(); i++) {
+    if (i.value() != pubkey) {
+      retain.insert(i.key(), i.value());
+    } else {
+      wgutils()->deleteRoutePrefix(i.key());
+    }
+  }
+  m_routes.swap(retain);
+
+  // TODO: We should probably handle obfuscators independently per-peer, in
+  // which case the cleanup should happen here.
 }
 
 QJsonObject Daemon::getStatus() {
@@ -514,32 +578,24 @@ void Daemon::checkHandshake() {
   Q_ASSERT(wgutils() != nullptr);
 
   logger.debug() << "Checking for handshake...";
-
-  QList<WireguardUtils::PeerStatus> peers = wgutils()->getPeerStatus();
-  QStringList unfinished;
-  for (const QString& pubkey : m_awaiting) {
-    Q_ASSERT(m_connections.contains(pubkey));
-    logger.debug() << "awaiting" << logger.keys(pubkey);
-
-    // Check if the handshake has completed.
-    for (const WireguardUtils::PeerStatus& status : peers) {
-      if ((status.m_pubkey != pubkey) || (status.m_handshake == 0)) {
-        unfinished.append(pubkey);
-        continue;
-      }
-
-      // Finish multihop activation after finding the entry peer has completed
-      // a handshake.
-      if (pubkey == m_config.m_multihopPublicKey) {
-        finishMultihop();
-      }
-
-      emit connected(status.m_pubkey);
+  for (const WireguardUtils::PeerStatus& peer : wgutils()->getPeerStatus()) {
+    Q_ASSERT(m_connections.contains(peer.m_pubkey));
+    if ((peer.m_handshake == 0) || !m_awaiting.contains(peer.m_pubkey)) {
+      continue;
     }
+    logger.info() << "peer" << logger.keys(peer.m_pubkey) << "connected";
+
+    // Generate special signals for multihop connection bringup.
+    if (peer.m_pubkey == m_multihop) {
+      m_multihop = QString();
+      emit multihopConnected();
+    }
+
+    m_awaiting.removeAll(peer.m_pubkey);
+    emit connected(peer.m_pubkey);
   }
 
   // Check again if there were connections that haven't completed a handshake.
-  m_awaiting.swap(unfinished);
   if (!m_awaiting.isEmpty()) {
     m_handshakeTimer.start(HANDSHAKE_POLL_MSEC);
   }

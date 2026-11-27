@@ -58,6 +58,9 @@ class Daemon : public QObject {
   void disconnected();
   void backendFailure(DaemonError reason = DaemonError::ERROR_FATAL);
 
+  // Special signals emitted upon connection bringup.
+  void multihopConnected();
+
  private:
   bool maybeUpdateResolvers(const InterfaceConfig& config);
   std::unique_ptr<Obfuscator> createObfuscator(const InterfaceConfig& config);
@@ -76,12 +79,14 @@ class Daemon : public QObject {
   void checkHandshake();
 
   QHostAddress chooseAddress(const QStringList& candidates);
+  void finalizeSwitch();
+  void garbageCollectPeer(const QString& pubkey);
   bool activateMultihop(const InterfaceConfig& config);
-  void finishMultihop();
   bool activateObfuscator(const InterfaceConfig& config,
                            WireguardUtils::PeerConfig &peer);
 
-  QMap<QString, WireguardUtils::PeerConfig> m_connections;
+  QHash<QString, WireguardUtils::PeerConfig> m_connections;
+  QString m_multihop;
   QStringList m_awaiting;
   QHash<IPAddress,QString> m_routes;
   InterfaceConfig m_config;
