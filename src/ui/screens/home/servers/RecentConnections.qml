@@ -68,6 +68,12 @@ ColumnLayout {
             id: recentConnectionsRepeater
             model: root.recentConnectionsModel
             delegate: MZClickableRow {
+                rowShouldBeDisabled: {
+                    MZSettings.obfuscationPolicy;
+                    return isMultiHop
+                        ? !VPNCurrentServer.cityOffersSelectedObfuscationMethod(entryCountryCode, entryCityName)
+                        : !VPNCurrentServer.cityOffersSelectedObfuscationMethod(exitCountryCode, exitCityName);
+                }
                 accessibleName: isMultiHop ?
                     MZI18n.MultiHopFeatureAccessibleNameRecentConnection
                         .arg(localizedEntryCityName).arg(localizedExitCityName)
