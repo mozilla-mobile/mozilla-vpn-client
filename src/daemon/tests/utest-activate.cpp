@@ -13,11 +13,6 @@ void TestActivate::activate() {
   QSignalSpy spyDisconnected(m_daemon.get(), SIGNAL(disconnected()));
   QSignalSpy spyFailure(m_daemon.get(), SIGNAL(activationFailure()));
 
-  // Check that we are not connected.
-  QJsonObject status = m_daemon->getStatus();
-  QCOMPARE(status.value("connected"), QJsonValue(false));
-  QVERIFY(!status.contains("date"));
-
   // Activate it.
   QVERIFY(m_daemon->activate(config));
 
@@ -63,6 +58,11 @@ void TestActivate::exclusionFailure() {
   QJsonObject status = m_daemon->getStatus();
   QCOMPARE(status.value("connected"), QJsonValue(false));
   QVERIFY(!status.contains("date"));
+
+  // Verify that we cleanup after failure.
+  QVERIFY(!m_wgutils->interfaceExists());
+  QCOMPARE(m_wgutils->routes().count(), 1);
+  QCOMPARE(m_wgutils->routes().value(conflict), WireguardUtilsMock::RouteFailure);
 }
 
 void TestActivate::routeFailure() {
@@ -87,6 +87,11 @@ void TestActivate::routeFailure() {
   QJsonObject status = m_daemon->getStatus();
   QCOMPARE(status.value("connected"), QJsonValue(false));
   QVERIFY(!status.contains("date"));
+
+  // Verify that we cleanup after failure.
+  QVERIFY(!m_wgutils->interfaceExists());
+  QCOMPARE(m_wgutils->routes().count(), 1);
+  QCOMPARE(m_wgutils->routes().value(conflict), WireguardUtilsMock::RouteFailure);
 }
 
 void TestActivate::dnsFailure() {
@@ -110,4 +115,8 @@ void TestActivate::dnsFailure() {
   QJsonObject status = m_daemon->getStatus();
   QCOMPARE(status.value("connected"), QJsonValue(false));
   QVERIFY(!status.contains("date"));
+
+  // Verify that we cleanup after failure.
+  QVERIFY(!m_wgutils->interfaceExists());
+  QVERIFY(m_wgutils->routes().isEmpty());
 }

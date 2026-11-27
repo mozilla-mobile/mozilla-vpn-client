@@ -83,6 +83,7 @@ class Daemon : public QObject {
 
   QMap<QString, WireguardUtils::PeerConfig> m_connections;
   QStringList m_awaiting;
+  QHash<IPAddress,QString> m_routes;
   InterfaceConfig m_config;
   QTimer m_handshakeTimer;
   std::unique_ptr<Obfuscator> m_obfuscator;

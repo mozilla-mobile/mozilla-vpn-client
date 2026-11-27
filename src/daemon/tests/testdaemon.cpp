@@ -46,6 +46,11 @@ void TestDaemon::init() {
   m_socket.reset(new QLocalSocket(this));
   m_socket->connectToServer(socketPath);
   QVERIFY(m_socket->waitForConnected());
+
+  // Check that we are not initially connected.
+  QJsonObject status = m_daemon->getStatus();
+  QCOMPARE(status.value("connected"), QJsonValue(false));
+  QVERIFY(!status.contains("date"));
 }
 
 void TestDaemon::cleanup() {

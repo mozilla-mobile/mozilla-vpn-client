@@ -7,23 +7,25 @@
 #include <QString>
 #include <QtTest/QtTest>
 
-void TestMultihop::activate() {
+
+InterfaceConfig TestMultihop::multihopConfig() {
   InterfaceConfig config = exampleConfig();
-  QSignalSpy spyConnected(m_daemon.get(), SIGNAL(connected(QString)));
-  QSignalSpy spyDisconnected(m_daemon.get(), SIGNAL(disconnected()));
-  QSignalSpy spyFailure(m_daemon.get(), SIGNAL(activationFailure()));
 
-  // Check that we are not connected.
-  QJsonObject status = m_daemon->getStatus();
-  QCOMPARE(status.value("connected"), QJsonValue(false));
-  QVERIFY(!status.contains("date"));
-
-  // Configure multihop
+  // Add multihop configuration
   config.m_multihopPublicKey = exampleKey("MultihopEntryKey", 'B');
   config.m_multihopCityName = "Rivendell";
   config.m_multihopIpv4AddrIn = "10.123.88.99";
   config.m_multihopIpv6AddrIn = "fc02:abcd::dead:beef";
   config.m_multihopPort = 1234;
+
+  return config;
+}
+
+void TestMultihop::activate() {
+  InterfaceConfig config = multihopConfig();
+  QSignalSpy spyConnected(m_daemon.get(), SIGNAL(connected(QString)));
+  QSignalSpy spyDisconnected(m_daemon.get(), SIGNAL(disconnected()));
+  QSignalSpy spyFailure(m_daemon.get(), SIGNAL(activationFailure()));
 
   // Activate it.
   QVERIFY(m_daemon->activate(config));
@@ -37,15 +39,67 @@ void TestMultihop::activate() {
   QCOMPARE(exitPubkey, config.m_serverPublicKey);
 
   // Check that we are connected.
-  status = m_daemon->getStatus();
+  QJsonObject status = m_daemon->getStatus();
   QCOMPARE(status.value("connected"), QJsonValue(true));
   QVERIFY(status.contains("date"));
 
   // Verify the routing table.
+  const QString msg("m_wgutils->routeTable().contains() failed for %1");
   for (const IPAddress& ip : config.m_allowedIPAddressRanges) {
-    const QString msg("m_wgutils->routeTable().contains() failed for %1");
     QVERIFY2(m_wgutils->routes().contains(ip),
              qPrintable(msg.arg(ip.toString())));
     QCOMPARE(m_wgutils->routes().value(ip), WireguardUtilsMock::RoutePeer);
   }
+  QVERIFY2(m_wgutils->routes().contains(IPAddress(config.m_serverIpv4AddrIn)),
+           qPrintable(config.m_serverIpv4AddrIn));
+  QVERIFY2(m_wgutils->routes().contains(IPAddress(config.m_serverIpv6AddrIn)),
+           qPrintable(config.m_serverIpv6AddrIn));
+}
+
+void TestMultihop::entryRouteFailure() {
+  InterfaceConfig config = multihopConfig();
+  QSignalSpy spyConnected(m_daemon.get(), SIGNAL(connected(QString)));
+  QSignalSpy spyDisconnected(m_daemon.get(), SIGNAL(disconnected()));
+  QSignalSpy spyFailure(m_daemon.get(), SIGNAL(activationFailure()));
+
+  // Insert a conflicting route before activation.
+  IPAddress conflict(config.m_serverIpv6AddrIn);
+  m_wgutils->setRoutePrefix(conflict, WireguardUtilsMock::RouteFailure);
+
+  // Activate it.
+  QVERIFY(!m_daemon->activate(config));
+
+  // Check the activationFailure signal.
+  QTRY_VERIFY_WITH_TIMEOUT(!spyFailure.isEmpty(), 5000);
+  QVERIFY(spyConnected.isEmpty());
+  QVERIFY(spyDisconnected.isEmpty());
+
+  // Verify that we cleanup after failure.
+  QVERIFY(!m_wgutils->interfaceExists());
+  QCOMPARE(m_wgutils->routes().count(), 1);
+  QCOMPARE(m_wgutils->routes().value(conflict), WireguardUtilsMock::RouteFailure);
+}
+
+void TestMultihop::exitRouteFailure() {
+  InterfaceConfig config = multihopConfig();
+  QSignalSpy spyConnected(m_daemon.get(), SIGNAL(connected(QString)));
+  QSignalSpy spyDisconnected(m_daemon.get(), SIGNAL(disconnected()));
+  QSignalSpy spyFailure(m_daemon.get(), SIGNAL(activationFailure()));
+
+  // Insert a conflicting route before activation.
+  IPAddress conflict = config.m_allowedIPAddressRanges.last();
+  m_wgutils->setRoutePrefix(conflict, WireguardUtilsMock::RouteFailure);
+
+  // Activate it.
+  QVERIFY(!m_daemon->activate(config));
+
+  // Check the activationFailure signal.
+  QTRY_VERIFY_WITH_TIMEOUT(!spyFailure.isEmpty(), 5000);
+  QVERIFY(spyConnected.isEmpty());
+  QVERIFY(spyDisconnected.isEmpty());
+
+  // Verify that we cleanup after failure.
+  QVERIFY(!m_wgutils->interfaceExists());
+  QCOMPARE(m_wgutils->routes().count(), 1);
+  QCOMPARE(m_wgutils->routes().value(conflict), WireguardUtilsMock::RouteFailure);
 }

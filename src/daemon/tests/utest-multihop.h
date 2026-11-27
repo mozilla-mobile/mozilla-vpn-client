@@ -9,6 +9,12 @@
 class TestMultihop : public TestDaemon {
   Q_OBJECT
 
+ private:
+  static InterfaceConfig multihopConfig();
+
  private slots:
   void activate();
+
+  void entryRouteFailure();
+  void exitRouteFailure();
 };
