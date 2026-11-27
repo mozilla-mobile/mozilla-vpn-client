@@ -380,7 +380,10 @@ FocusScope {
                                           && countryOffersSelectedObfuscationMethod(country)
                     _searchBarHasError: countriesRepeater.count === 0 && unavailableCountriesRepeater.count === 0
                     _searchBarPlaceholderText: MZI18n.ServersViewSearchPlaceholder
-                    _editCallback: () => unavailableCountriesModel.invalidate()
+                    _editCallback: () => {
+                        unavailableCountriesModel.invalidate();
+                        unavailableCountriesSection.expanded = getSearchBarText().length > 0;
+                    }
 
                     anchors {
                         left: parent.left
@@ -419,8 +422,6 @@ FocusScope {
                     visible: unavailableCountriesRepeater.count > 0
                     title: MZI18n.ServersViewUnavailableLocationsLabel
                     description: MZI18n.ServersViewUnavailableLocationsDescription
-                    // Expanded while searching, so matches are not hidden.
-                    expanded: !searchBar.isEmpty
 
                     Repeater {
                         id: unavailableCountriesRepeater
