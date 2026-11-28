@@ -46,14 +46,14 @@ bool WireguardUtilsMock::deleteInterface() {
   return true;
 }
 
-bool WireguardUtilsMock::updatePeer(const PeerConfig& config) {
+bool WireguardUtilsMock::updatePeer(const WireguardPeer* config) {
   qint64 now = QDateTime::currentMSecsSinceEpoch();
-  m_handshakes[config.m_pubkey] = now + m_handshakeDelayMsec;
+  m_handshakes[config->pubkey()] = now + m_handshakeDelayMsec;
   return true;
 }
 
-bool WireguardUtilsMock::deletePeer(const PeerConfig& config) {
-  return m_handshakes.remove(config.m_pubkey) > 0;
+bool WireguardUtilsMock::deletePeer(const WireguardPeer* config) {
+  return m_handshakes.remove(config->pubkey()) > 0;
 }
 
 QList<WireguardUtils::PeerStatus> WireguardUtilsMock::getPeerStatus() {

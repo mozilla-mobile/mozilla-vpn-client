@@ -12,6 +12,7 @@
 #include "daemonerrors.h"
 #include "interfaceconfig.h"
 #include "obfuscator/obfuscator.h"
+#include "wireguardpeer.h"
 #include "wireguardutils.h"
 
 class DnsUtils;
@@ -58,9 +59,6 @@ class Daemon : public QObject {
   void disconnected();
   void backendFailure(DaemonError reason = DaemonError::ERROR_FATAL);
 
-  // Special signals emitted upon connection bringup.
-  void multihopConnected();
-
  private:
   bool maybeUpdateResolvers(const InterfaceConfig& config);
   std::unique_ptr<Obfuscator> createObfuscator(const InterfaceConfig& config);
@@ -82,12 +80,9 @@ class Daemon : public QObject {
   void finalizeSwitch();
   void garbageCollectPeer(const QString& pubkey);
   bool activateMultihop(const InterfaceConfig& config);
-  bool activateObfuscator(const InterfaceConfig& config,
-                           WireguardUtils::PeerConfig &peer);
+  bool activateObfuscator(const InterfaceConfig& config, WireguardPeer* peer);
 
-  QHash<QString, WireguardUtils::PeerConfig> m_connections;
-  QString m_multihop;
-  QStringList m_awaiting;
+  QHash<QString, WireguardPeer*> m_connections;
   QHash<IPAddress,QString> m_routes;
   InterfaceConfig m_config;
   QTimer m_handshakeTimer;

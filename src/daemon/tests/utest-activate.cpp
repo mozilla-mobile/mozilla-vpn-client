@@ -23,7 +23,7 @@ void TestActivate::activate() {
   QCOMPARE(connected, config.m_serverPublicKey);
 
   // Check that we are connected.
-  status = m_daemon->getStatus();
+  QJsonObject status = m_daemon->getStatus();
   QCOMPARE(status.value("connected"), QJsonValue(true));
   QVERIFY(status.contains("date"));
 
