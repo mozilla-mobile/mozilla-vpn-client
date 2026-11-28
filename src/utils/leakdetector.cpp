@@ -4,15 +4,14 @@
 
 #include "leakdetector.h"
 
+#include <QGlobalStatic>
 #include <QHash>
 #include <QMutex>
 #include <QObject>
 #include <QTextStream>
 
 #ifdef MZ_DEBUG
-static QMutex s_leakDetector;
-
-QHash<QString, QHash<void*, uint32_t>> s_leaks;
+Q_GLOBAL_STATIC(LeakDetector, detector);
 #endif
 
 LeakDetector::LeakDetector() {
@@ -21,21 +20,24 @@ LeakDetector::LeakDetector() {
 #endif
 }
 
-LeakDetector::~LeakDetector() {
+LeakDetector::~LeakDetector() { check(); }
+
+bool LeakDetector::check() {
+  bool okay = true;
+
 #ifdef MZ_DEBUG
   QTextStream out(stderr);
+  QMutexLocker lock(&detector->m_mutex);
 
   out << "== MZ  - Leak report ===================" << Qt::endl;
 
-  bool hasLeaks = false;
-  for (auto i = s_leaks.begin(); i != s_leaks.end(); ++i) {
+  for (auto i = detector->m_leaks.begin(); i != detector->m_leaks.end(); ++i) {
     QString className = i.key();
-
-    if (i->size() == 0) {
+    if (i->isEmpty()) {
       continue;
     }
 
-    hasLeaks = true;
+    okay = false;
     out << className << Qt::endl;
 
     for (auto l = i->begin(); l != i->end(); ++l) {
@@ -43,22 +45,18 @@ LeakDetector::~LeakDetector() {
     }
   }
 
-  if (!hasLeaks) {
+  if (okay) {
     out << "No leaks detected." << Qt::endl;
   }
 #endif
+  return okay;
 }
 
 void LeakDetector::logCtor(void* ptr, const char* typeName, uint32_t size) {
 #ifdef MZ_DEBUG
-  QMutexLocker lock(&s_leakDetector);
-
-  QString type(typeName);
-  if (!s_leaks.contains(type)) {
-    s_leaks.insert(type, QHash<void*, uint32_t>());
-  }
-
-  s_leaks[type].insert(ptr, size);
+  QMutexLocker lock(&detector->m_mutex);
+  Q_ASSERT(size > 0);
+  detector->m_leaks[QString(typeName)].insert(ptr, size);
 #else
   Q_UNUSED(ptr);
   Q_UNUSED(typeName);
@@ -68,15 +66,15 @@ void LeakDetector::logCtor(void* ptr, const char* typeName, uint32_t size) {
 
 void LeakDetector::logDtor(void* ptr, const char* typeName, uint32_t size) {
 #ifdef MZ_DEBUG
-  QMutexLocker lock(&s_leakDetector);
+  QMutexLocker lock(&detector->m_mutex);
+  Q_ASSERT(size > 0);
 
   QString type(typeName);
-  Q_ASSERT(s_leaks.contains(type));
+  Q_ASSERT(detector->m_leaks.contains(type));
 
-  QHash<void*, uint32_t>& leak = s_leaks[type];
-  Q_ASSERT(leak.contains(ptr));
-  Q_ASSERT(leak[ptr] == size);
-  leak.remove(ptr);
+  QHash<void*, uint32_t>& leak = detector->m_leaks[type];
+  uint32_t value = leak.take(ptr);
+  Q_ASSERT(value == size);
 #else
   Q_UNUSED(ptr);
   Q_UNUSED(typeName);

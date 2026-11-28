@@ -27,11 +27,6 @@
 constexpr const char* CLP_DEFAULT_COMMAND = "ui";
 
 Q_DECL_EXPORT int main(int argc, char* argv[]) {
-#ifdef MZ_DEBUG
-  LeakDetector leakDetector;
-  Q_UNUSED(leakDetector);
-#endif
-
   QCoreApplication::setApplicationName("Mozilla VPN");
   QCoreApplication::setOrganizationName("Mozilla");
   QCoreApplication::setApplicationVersion(APP_VERSION);

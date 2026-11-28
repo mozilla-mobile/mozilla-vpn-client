@@ -4,6 +4,7 @@
 
 #include "taskscheduler.h"
 
+#include <QApplicationStatic>
 #include <QCoreApplication>
 #include <QTimer>
 
@@ -15,7 +16,7 @@ namespace {
 Logger logger("TaskScheduler");
 }
 
-Q_GLOBAL_STATIC(TaskScheduler, taskScheduler);
+Q_APPLICATION_STATIC(TaskScheduler, taskScheduler);
 
 // static
 void TaskScheduler::scheduleTask(Task* task) {

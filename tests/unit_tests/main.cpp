@@ -27,10 +27,6 @@ QObject* TestHelper::findTest(const QString& name) {
 TestHelper::TestHelper() { testList.append(this); }
 
 int main(int argc, char* argv[]) {
-#ifdef MZ_DEBUG
-  LeakDetector leakDetector;
-  Q_UNUSED(leakDetector);
-#endif
   QCoreApplication::setApplicationName("Mozilla VPN Unit Tests");
   QCoreApplication::setOrganizationName("Mozilla Testing");
   QCoreApplication::setApplicationVersion("1.2.3");

@@ -6,15 +6,10 @@
 #include <QObject>
 #include <QtTest/QtTest>
 
-#include "leakdetector.h"
 #include "loghandler.h"
 #include "testhelper.h"
 
 int main(int argc, char* argv[]) {
-#ifdef MZ_DEBUG
-  LeakDetector leakDetector;
-  Q_UNUSED(leakDetector);
-#endif
   QCoreApplication::setApplicationName("Mozilla VPN Unit Tests");
   QCoreApplication::setOrganizationName("Mozilla Testing");
   LogHandler::instance()->setStderr(true);

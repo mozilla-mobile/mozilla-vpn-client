@@ -27,10 +27,6 @@ static QString getBundleVersion() {
 }
 
 Q_DECL_EXPORT int main(int argc, char* argv[]) {
-#ifdef MZ_DEBUG
-  LeakDetector leakDetector;
-  Q_UNUSED(leakDetector);
-#endif
   LogHandler::setLogfile("/var/log/mozillavpn/mozillavpn.log");
 
   QCoreApplication::setApplicationName("Mozilla VPN Daemon");

@@ -5,7 +5,8 @@
 #ifndef LEAKDETECTOR_H
 #define LEAKDETECTOR_H
 
-#include <QObject>
+#include <QHash>
+#include <QMutex>
 
 #ifdef MZ_DEBUG
 #  define MZ_COUNT_CTOR(_type)                                   \
@@ -34,6 +35,12 @@ class LeakDetector {
 
   static void logCtor(void* ptr, const char* typeName, uint32_t size);
   static void logDtor(void* ptr, const char* typeName, uint32_t size);
+
+  static bool check();
+
+ private:
+  QMutex m_mutex;
+  QHash<QString, QHash<void*, uint32_t>> m_leaks;
 };
 
 #endif  // LEAKDETECTOR_H

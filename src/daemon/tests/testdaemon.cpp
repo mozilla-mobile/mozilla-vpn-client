@@ -12,6 +12,7 @@
 #include <QtTest/QtTest>
 
 #include "curve25519.h"
+#include "leakdetector.h"
 #include "mock/dnsutilsmock.h"
 #include "mock/mockdaemon.h"
 #include "mock/wireguardutilsmock.h"
@@ -73,6 +74,8 @@ void TestDaemon::cleanup() {
   m_daemon.reset(nullptr);
   m_dnsutils = nullptr;
   m_wgutils = nullptr;
+
+  QVERIFY(LeakDetector::check());
 }
 
 void TestDaemon::send(const QJsonObject& msg) {
