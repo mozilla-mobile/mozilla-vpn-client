@@ -61,7 +61,7 @@ class Daemon : public QObject {
 
  private:
   bool maybeUpdateResolvers(const InterfaceConfig& config);
-  std::unique_ptr<Obfuscator> createObfuscator(const InterfaceConfig& config);
+  Obfuscator* createObfuscator(const InterfaceConfig& config, QObject* parent);
 
  protected:
   virtual bool run(Op op, const InterfaceConfig& config) {
@@ -86,7 +86,6 @@ class Daemon : public QObject {
   QHash<IPAddress,QString> m_routes;
   InterfaceConfig m_config;
   QTimer m_handshakeTimer;
-  std::unique_ptr<Obfuscator> m_obfuscator;
 
   friend class TestDaemon;
 };

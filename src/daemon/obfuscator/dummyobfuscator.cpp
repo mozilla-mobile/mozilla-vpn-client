@@ -11,7 +11,8 @@ namespace {
 Logger logger("DummyObfuscator");
 }
 
-DummyObfuscator::DummyObfuscator(const InterfaceConfig& config) {
+DummyObfuscator::DummyObfuscator(const InterfaceConfig& config,
+                                 QObject* parent) : Obfuscator(parent) {
   MZ_COUNT_CTOR(DummyObfuscator);
   Q_UNUSED(config);
 }

@@ -5,16 +5,19 @@
 #ifndef DUMMYOBFUSCATOR_H
 #define DUMMYOBFUSCATOR_H
 
-#include <QtGlobal>
+#include <QObject>
 
 #include "../utils/interfaceconfig.h"
 #include "obfuscator.h"
 
 // No-op obfuscator used on WASM
 class DummyObfuscator final : public Obfuscator {
+  Q_OBJECT
+
  public:
-  explicit DummyObfuscator(const InterfaceConfig& config);
-  ~DummyObfuscator() override;
+  explicit DummyObfuscator(const InterfaceConfig& config,
+                           QObject* parent = nullptr);
+  ~DummyObfuscator();
 
   bool start() override;
   void stop() override {};

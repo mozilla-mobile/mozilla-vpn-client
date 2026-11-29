@@ -24,8 +24,8 @@ namespace {
 Logger logger("QProcessObfuscator");
 }
 
-QProcessObfuscator::QProcessObfuscator(const InterfaceConfig& config)
-    : m_config(config) {
+QProcessObfuscator::QProcessObfuscator(const InterfaceConfig& cfg, QObject* p)
+    : Obfuscator(p), m_config(cfg) {
   MZ_COUNT_CTOR(QProcessObfuscator);
 
   QString obfuscatorExecPath = getObfuscatorExecutablePath();

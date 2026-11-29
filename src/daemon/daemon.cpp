@@ -218,7 +218,7 @@ bool Daemon::activateObfuscator(const InterfaceConfig& config,
   // If an obfuscator is configured, start the relay and rewrite the peer
   // endpoint so WireGuard talks to it instead of the real server.
   // For multi-hop configure obfuscator only on the entry node.
-  std::unique_ptr<Obfuscator> obfuscator = createObfuscator(config);
+  Obfuscator* obfuscator = createObfuscator(config, peer);
 
 #if defined(MZ_WINDOWS)
   // Add exclusion route for exit server to prevent loopbacks
@@ -229,11 +229,9 @@ bool Daemon::activateObfuscator(const InterfaceConfig& config,
   if (!obfuscator->start()) {
     logger.error() << "Failed to start obfuscator"
                    << config.m_obfuscationMethod;
+    obfuscator->deleteLater();
     return false;
   }
-
-  // Take ownership of the new obfuscator.
-  m_obfuscator = std::move(obfuscator);
 
   peer->m_address = QHostAddress(QHostAddress::LocalHost);
   peer->m_port = obfuscator->localPort();
@@ -337,9 +335,6 @@ bool Daemon::deactivate(bool emitSignals) {
   }
   m_routes.clear();
 
-  // Delete the obfuscator
-  m_obfuscator.reset();
-
   // Delete the interface
   return wgutils()->deleteInterface();
 }
@@ -357,12 +352,11 @@ QString Daemon::logs() {
 
 void Daemon::cleanLogs() { LogHandler::instance()->cleanupLogs(); }
 
-std::unique_ptr<Obfuscator> Daemon::createObfuscator(
-    const InterfaceConfig& config) {
+Obfuscator* Daemon::createObfuscator(const InterfaceConfig& cfg, QObject* p) {
 #if defined(MZ_WASM) || defined(MZ_IOS)
-  return std::make_unique<DummyObfuscator>(config);
+  return new DummyObfuscator(cfg, p);
 #else
-  return std::make_unique<QProcessObfuscator>(config);
+  return new QProcessObfuscator(cfg, p);
 #endif
 }
 
@@ -400,6 +394,12 @@ bool Daemon::switchServer(const InterfaceConfig& config) {
     entryPeer->m_allowedips.insert(IPAddress(config.m_serverIpv4AddrIn));
     entryPeer->m_allowedips.insert(IPAddress(config.m_serverIpv6AddrIn));
     entryPeer->m_address = chooseAddress({config.m_multihopIpv4AddrIn, config.m_multihopIpv6AddrIn});
+    if (!activateObfuscator(config, entryPeer)) {
+      logger.error() << "Failed to start obfuscator on switch"
+                     << config.m_obfuscationMethod;
+      return false;
+    }
+
     if (!wgutils()->updatePeer(entryPeer)) {
       logger.error() << "Server switch failed to create multihop entry peer";
       delete entryPeer;

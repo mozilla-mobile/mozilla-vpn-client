@@ -5,16 +5,14 @@
 #ifndef OBFUSCATOR_H
 #define OBFUSCATOR_H
 
-#include <QtGlobal>
+#include <QObject>
 
 // Generic obfuscator interface.
-class Obfuscator {
+class Obfuscator : public QObject {
+  Q_OBJECT
+  Q_DISABLE_COPY_MOVE(Obfuscator)
+
  public:
-  virtual ~Obfuscator() = default;
-
-  Obfuscator(const Obfuscator&) = delete;
-  Obfuscator& operator=(const Obfuscator&) = delete;
-
   virtual bool start() = 0;
 
   virtual void stop() = 0;
@@ -30,7 +28,7 @@ class Obfuscator {
   virtual quint16 localPort() const = 0;
 
  protected:
-  Obfuscator() = default;
+  Obfuscator(QObject* parent = nullptr) : QObject(parent) {}
 };
 
 #endif  // OBFUSCATOR_H

@@ -12,9 +12,13 @@
 #include "obfuscator.h"
 
 class QProcessObfuscator final : public Obfuscator {
+  Q_OBJECT
+  Q_DISABLE_COPY_MOVE(QProcessObfuscator)
+
  public:
-  explicit QProcessObfuscator(const InterfaceConfig& config);
-  ~QProcessObfuscator() override;
+  explicit QProcessObfuscator(const InterfaceConfig& config,
+                              QObject* parent = nullptr);
+  ~QProcessObfuscator();
 
   bool start() override;
   void stop() override;
