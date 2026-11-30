@@ -23,6 +23,7 @@ MZClickableRow {
     property alias serverCountryName: countryName.text
     property var countryRepeater: countriesRepeater
     readonly property int cityRowHeight: 54
+    readonly property int cityLabelLeftPadding: 38
     property var cityListExpandedHeight: cityRowHeight * (cities.length - unavailableCities.length)
         + (showUnavailableSection ? cityRowHeight * (unavailableSectionExpanded ? unavailableCities.length + 1 : 1)
                                   : cityRowHeight * unavailableCities.length)
@@ -203,8 +204,8 @@ MZClickableRow {
                 description: MZI18n.ServersViewUnavailableCitiesDescription
                 headerHeight: cityRowHeight
                 headerSideMargin: 0
-                headerLeftMargin: 0
-                bodyIndent: titleX
+                headerLeftPadding: 0
+                bodyLeftPadding: titleLeftPadding
                 expanded: unavailableSectionExpanded
                 onExpandedChanged: unavailableSectionExpanded = expanded
                 animateHeight: false
@@ -229,6 +230,7 @@ MZClickableRow {
 
                     Accessible.role: Accessible.StaticText
                     Accessible.name: unavailableLatencyIndicator.accessibleName.arg(_localizedCityName)
+                    Accessible.description: MZI18n.ServersViewUnavailableCityAccessibleDescription
                     Accessible.ignored: !cityListVisible
 
                     Component.onCompleted: {
@@ -239,10 +241,11 @@ MZClickableRow {
 
                     MZRadioButtonLabel {
                         text: unavailableCity._localizedCityName
-                        color: MZTheme.colors.fontColor
+                        color: MZTheme.colors.fontColorMuted
                         elide: Text.ElideRight
                         anchors {
                             left: parent.left
+                            leftMargin: showUnavailableSection ? 0 : cityLabelLeftPadding
                             right: unavailableLatencyIndicator.left
                             rightMargin: MZTheme.theme.hSpacing
                             verticalCenter: parent.verticalCenter
