@@ -32,6 +32,11 @@ target_sources(shared-sources INTERFACE
 
 target_link_libraries(shared-sources INTERFACE sentry)
 
+# Workaround for: https://github.com/llvm/llvm-project/issues/155988
+if(WIN32 AND (CMAKE_C_COMPILER_ID MATCHES "Clang"))
+    target_compile_options(sentry PRIVATE "-Wno-c++-keyword")
+endif()
+
 if(WIN32)
     target_link_libraries(shared-sources INTERFACE dbghelp.lib)
     target_link_libraries(shared-sources INTERFACE version.lib)
