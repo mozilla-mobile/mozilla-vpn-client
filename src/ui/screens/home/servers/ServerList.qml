@@ -423,6 +423,21 @@ FocusScope {
                     title: MZI18n.ServersViewUnavailableLocationsLabel
                     description: MZI18n.ServersViewUnavailableLocationsDescription
 
+                    onHeaderUpPressed: {
+                        if (countriesRepeater.count > 0) {
+                            countriesRepeater.itemAt(countriesRepeater.count - 1).forceActiveFocus();
+                        } else {
+                            recentConnections.focusItemAt(recentConnections.numVisibleConnections - 1);
+                        }
+                    }
+                    onHeaderDownPressed: {
+                        if (expanded && unavailableCountriesRepeater.count > 0) {
+                            unavailableCountriesRepeater.itemAt(0).forceActiveFocus();
+                        } else if (countriesRepeater.count > 0) {
+                            countriesRepeater.itemAt(0).forceActiveFocus();
+                        }
+                    }
+
                     Repeater {
                         id: unavailableCountriesRepeater
                         model: unavailableCountriesModel
