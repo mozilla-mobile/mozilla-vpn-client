@@ -21,10 +21,10 @@ Column {
     property bool expanded: false
     property real headerHeight: MZTheme.theme.rowHeight
     property real headerSideMargin: MZTheme.theme.windowMargin / 2
-    property real headerLeftMargin: MZTheme.theme.windowMargin / 2
+    property real headerLeftPadding: MZTheme.theme.windowMargin / 2
     property real bodySpacing: 0
-    property real bodyIndent: MZTheme.theme.hSpacing
-    readonly property real titleX: headerRow.x + headerText.x + headerTitleRow.x + headerTitle.x
+    property real bodyLeftPadding: MZTheme.theme.hSpacing
+    readonly property real titleLeftPadding: headerRow.x + headerText.x + headerTitleRow.x + headerTitle.x
     property real animationDuration: 200
     // Disable when an ancestor already animates its height to follow ours,
     // otherwise the two animations chase each other.
@@ -37,10 +37,10 @@ Column {
 
         // Keep the title where it sits in the collapsed row; the description
         // grows the row downwards.
-        readonly property real titleTop: Math.max(0, (section.headerHeight - headerTitleRow.implicitHeight) / 2)
+        readonly property real titleTopPadding: Math.max(0, (section.headerHeight - headerTitleRow.implicitHeight) / 2)
 
         height: headerDescription.visible
-            ? titleTop + headerText.implicitHeight
+            ? titleTopPadding + headerText.implicitHeight
             : Math.max(section.headerHeight, headerText.implicitHeight + MZTheme.theme.vSpacingSmall)
         canGrowVertical: true
         anchors.leftMargin: section.headerSideMargin
@@ -65,7 +65,7 @@ Column {
                 left: parent.left
                 right: parent.right
             }
-            y: headerDescription.visible ? headerRow.titleTop : (headerRow.height - implicitHeight) / 2
+            y: headerDescription.visible ? headerRow.titleTopPadding : (headerRow.height - implicitHeight) / 2
 
             RowLayout {
                 id: headerTitleRow
@@ -80,7 +80,7 @@ Column {
                     transformOrigin: Image.Center
                     smooth: true
                     rotation: -90
-                    Layout.leftMargin: section.headerLeftMargin
+                    Layout.leftMargin: section.headerLeftPadding
                     Layout.alignment: Qt.AlignVCenter
 
                     transitions: [
@@ -166,9 +166,9 @@ Column {
         Column {
             id: body
 
-            x: section.bodyIndent
+            x: section.bodyLeftPadding
             y: section.bodySpacing
-            width: parent.width - section.bodyIndent
+            width: parent.width - section.bodyLeftPadding
             spacing: section.bodySpacing
             opacity: section.expanded ? 1 : 0
 

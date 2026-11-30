@@ -127,6 +127,9 @@ serversView:
   unavailableCitiesDescription:
     value: No server in these cities supports the selected obfuscation method.
     comment: Explanation shown under the "Unavailable cities" section header inside a country in the server list.
+  unavailableCityAccessibleDescription:
+    value: This location does not support the selected obfuscation method.
+    comment: Screen reader description of a city in the server list that cannot be selected because none of its servers support the selected obfuscation method.
 
 languageView:
   searchPlaceholder:
