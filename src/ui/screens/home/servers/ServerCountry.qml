@@ -89,12 +89,24 @@ MZClickableRow {
 
     activeFocusOnTab: true
     accessibleName: localizedName
-    Keys.onDownPressed: countryRepeater.itemAt(index + 1) ? countryRepeater.itemAt(index + 1).forceActiveFocus() : countryRepeater.itemAt(0).forceActiveFocus()
+    Keys.onDownPressed: {
+        if (countryRepeater.itemAt(index + 1)) {
+            countryRepeater.itemAt(index + 1).forceActiveFocus();
+        } else if (countryRepeater === countriesRepeater && unavailableCountriesSection.visible) {
+            unavailableCountriesSection.focusHeader();
+        } else if (countriesRepeater.itemAt(0)) {
+            countriesRepeater.itemAt(0).forceActiveFocus();
+        } else {
+            unavailableCountriesSection.focusHeader();
+        }
+    }
     Keys.onUpPressed: {
         if (countryRepeater.itemAt(index - 1)) {
             countryRepeater.itemAt(index - 1).forceActiveFocus();
         } else if (countryRepeater === countriesRepeater) {
             recentConnections.focusItemAt(recentConnections.numVisibleConnections - 1);
+        } else {
+            unavailableCountriesSection.focusHeader();
         }
     }
     Keys.onBacktabPressed: {
@@ -209,6 +221,11 @@ MZClickableRow {
                 expanded: unavailableSectionExpanded
                 onExpandedChanged: unavailableSectionExpanded = expanded
                 animateHeight: false
+                onHeaderUpPressed: {
+                    if (citiesRepeater.count > 0) {
+                        citiesRepeater.itemAt(citiesRepeater.count - 1).forceActiveFocus();
+                    }
+                }
                 animationDuration: serverCountry.animationDuration
 
                 Repeater {
@@ -280,7 +297,13 @@ MZClickableRow {
                     id: del
                     objectName: "serverCity-" + del._cityName.replace(/ /g, '_')
                     activeFocusOnTab: cityListVisible
-                    Keys.onDownPressed: if (citiesRepeater.itemAt(index + 1)) citiesRepeater.itemAt(index + 1).forceActiveFocus()
+                    Keys.onDownPressed: {
+                        if (citiesRepeater.itemAt(index + 1)) {
+                            citiesRepeater.itemAt(index + 1).forceActiveFocus();
+                        } else if (showUnavailableSection) {
+                            unavailableSection.focusHeader();
+                        }
+                    }
                     Keys.onUpPressed: if (citiesRepeater.itemAt(index - 1)) citiesRepeater.itemAt(index - 1).forceActiveFocus()
                     radioButtonLabelText: _localizedCityName
                     accessibleName: latencyIndicator.accessibleName.arg(_localizedCityName)

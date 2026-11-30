@@ -31,6 +31,13 @@ Column {
     property bool animateHeight: true
     default property alias content: body.data
 
+    signal headerUpPressed()
+    signal headerDownPressed()
+
+    function focusHeader() {
+        headerRow.forceActiveFocus();
+    }
+
     MZClickableRow {
         id: headerRow
         objectName: section.objectName + "-header"
@@ -56,6 +63,8 @@ Column {
                 handleKeyClick();
             }
         }
+        Keys.onUpPressed: section.headerUpPressed()
+        Keys.onDownPressed: section.headerDownPressed()
 
         ColumnLayout {
             id: headerText
