@@ -9,12 +9,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use socket2::Socket;
+use socket2::{Socket, SockAddr};
 use tokio::runtime::Runtime;
-use udp_over_tcp::{TcpOptions, Udp2Tcp};
+use udp2tcp::{TcpOptions, Udp2Tcp};
 
 #[cfg(unix)]
 use std::os::fd::FromRawFd;
+#[cfg(windows)]
+use std::os::windows::io::FromRawSocket;
 
 use crate::obfuscator::{Config, Obfuscator};
 
@@ -54,7 +56,7 @@ impl UdpOverTcpObfuscator {
 
         if let Some(ifindex) = NonZero::new(cfg.ifindex) {
             #[cfg(windows)]
-            unsafe { Self::set_local_bind_windows(&inner, cfg.source_addr())? };
+            unsafe { Self::set_local_bind_windows(&inner, ifindex, cfg.source_addr(&server))? };
 
             #[cfg(unix)]
             unsafe { Self::set_local_bind_unix(&inner, ifindex, server)? };
@@ -70,9 +72,10 @@ impl UdpOverTcpObfuscator {
     }
 
     #[cfg(windows)]
-    unsafe fn set_local_bind_windows(inner: &Udp2Tcp, source: SocketAddr) -> io::Result<()> {
+    unsafe fn set_local_bind_windows(inner: &Udp2Tcp, _ifindex: NonZero<u32>, source: SocketAddr) -> io::Result<()> {
+        use std::net::TcpStream;
         let sock = Socket::from(TcpStream::from_raw_socket(inner.remote_tcp_socket()));
-        sock.bind(source)
+        sock.bind(&SockAddr::from(source))
     }
 
     #[cfg(unix)]

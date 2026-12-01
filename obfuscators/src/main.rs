@@ -3,7 +3,6 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 use std::ffi::{c_char, CStr, CString};
-use libc::if_nametoindex;
 use std::net::IpAddr;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
@@ -14,6 +13,15 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use obfuscators::factory::create_obfuscator;
 use obfuscators::{Config, LwoVersion, ObfuscationMethod};
+
+#[cfg(unix)]
+use libc::if_nametoindex;
+
+#[cfg(windows)]
+unsafe fn if_nametoindex(ifname: *const c_char) -> u32 {
+    let s = ifname as windows_sys::core::PCSTR;
+    windows_sys::Win32::NetworkManagement::IpHelper::if_nametoindex(s)
+}
 
 #[derive(Parser)]
 #[command(

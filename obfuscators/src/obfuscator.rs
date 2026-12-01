@@ -172,6 +172,8 @@ impl Config {
 
     #[cfg(windows)]
     pub fn source_addr(&self, server: &SocketAddr) -> SocketAddr {
+        use std::ptr;
+
         let family = match server {
             SocketAddr::V4(_) => WinSock::AF_INET,
             SocketAddr::V6(_) => WinSock::AF_INET6,
@@ -181,33 +183,37 @@ impl Config {
             SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
         };
 
-        if self.ifindex == 0 {
-            return SocketAddr::new(ipaddr, 0);
+        if self.ifindex != 0 {
+            unsafe {
+                let mut mib: *mut IpHelper::MIB_UNICASTIPADDRESS_TABLE = ptr::null_mut();
+                let result = IpHelper::GetUnicastIpAddressTable(family, &mut mib);
+                if result != 0 {
+                    return SocketAddr::new(ipaddr, 0);
+                }
+
+                let mut state = WinSock::IpDadStateInvalid;
+                for i in 0..(*mib).NumEntries {
+                    let entry = (*mib).Table[i as usize];
+                    if entry.InterfaceIndex != self.ifindex {
+                        continue;
+                    }
+                    if entry.SkipAsSource {
+                        continue;
+                    }
+                    if entry.DadState <= state {
+                        continue;
+                    }
+                    ipaddr = match entry.Address.si_family {
+                        WinSock::AF_INET => IpAddr::V4(Ipv4Addr::from(entry.Address.Ipv4.sin_addr.S_un.S_addr)),
+                        WinSock::AF_INET6 => IpAddr::V6(Ipv6Addr::from(entry.Address.Ipv6.sin6_addr.u.Byte)),
+                        _ => continue,
+                    };
+                    state = entry.DadState;
+                }
+                IpHelper::FreeMibTable(mib as *const std::ffi::c_void);
+            }
         }
 
-        let mut mib: *mut MIB_UNICASTIPADDRESS_TABLE = ptr::null_mut();
-        let result = unsafe { IpHelper.GetUnicastIpAddressTable(family, &mib) };
-        if result != 0 {
-            return None;
-        }
-
-        let mut state = WinSock::IpDadStateInvalid;
-        for i in 0..mib.NumEntries {
-            if mib.Table[i].InterfaceIndex != ifindex {
-                continue;
-            }
-            if mib.Table[i].SkipAsSource {
-                continue;
-            }
-            if mib.Table[i].DadState <= state {
-                continue;
-            }
-            ipaddr = match mib.Table[i].Address.si_family {
-                WinSock::AF_INET => IpAddr::V4(mib.Table[i].Address.Ipv4.sin_addr),
-                WinSock::AF_INET6 => IpAddr::V6(mib.Table[i].Address.Ipv6.sin6_addr),
-            };
-        }
-        unsafe { IpHelper.FreeMibTable(mib) };
         SocketAddr::new(ipaddr, 0)
     }
 }
