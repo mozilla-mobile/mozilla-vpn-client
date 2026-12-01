@@ -20,6 +20,7 @@
 #include <QFile>
 #include <QHostAddress>
 #include <QScopeGuard>
+#include <QtEndian>
 #include <chrono>
 #include <thread>
 
@@ -41,7 +42,6 @@ extern "C" {
  * to direct them appropriately. The value of the mark and the table ID
  * aren't important, so long as they are unique.
  */
-constexpr uint32_t WG_FIREWALL_MARK = 0xca6c;
 constexpr uint32_t WG_ROUTE_TABLE = 0xca6c;
 
 /* Traffic classifiers can be used to mark packets which should be either
@@ -192,13 +192,30 @@ bool WireguardUtilsLinux::addInterface(const InterfaceConfig& config) {
   return true;
 }
 
-static bool hasRouteToIPv4(const QString& ipv4addr) {
-  int sock = ::socket(AF_INET, SOCK_DGRAM, 0);
+bool WireguardUtilsLinux::isRouteReachable(const QHostAddress& address) {
+  struct sockaddr_storage storage;
+  if (address.protocol() == QAbstractSocket::IPv4Protocol) {
+    struct sockaddr_in* sin = (struct sockaddr_in*)&storage;
+    quint32 ipv4addr = address.toIPv4Address();
 
+    memset(sin, 0, sizeof(struct sockaddr_in));
+    sin->sin_family = AF_INET;
+    sin->sin_addr.s_addr = qToBigEndian<quint32>(ipv4addr);
+  } else if (address.protocol() == QAbstractSocket::IPv6Protocol) {
+    struct sockaddr_in6* sin6 = (struct sockaddr_in6*)&storage;
+    Q_IPV6ADDR ipv6addr = address.toIPv6Address();
+
+    memset(sin6, 0, sizeof(struct sockaddr_in6));
+    sin6->sin6_family = AF_INET6;
+    memcpy(&sin6->sin6_addr, &ipv6addr, sizeof(ipv6addr));
+  } else {
+    return false;
+  }
+
+  int sock = ::socket(storage.ss_family, SOCK_DGRAM, 0);
   if (sock < 0) {
     return true;
   }
-
   auto guard = qScopeGuard([sock] { ::close(sock); });
 
   // Mark the socket with WG_FIREWALL_MARK to bypass the VPN routing table to
@@ -210,20 +227,11 @@ static bool hasRouteToIPv4(const QString& ipv4addr) {
                      << strerror(errno);
   }
 
-  struct sockaddr_in dest{};
-  dest.sin_family = AF_INET;
-  dest.sin_port = htons(1);
-
-  if (::inet_pton(AF_INET, qPrintable(ipv4addr), &dest.sin_addr) != 1) {
-    return true;
-  }
-
-  int rc =
-      ::connect(sock, reinterpret_cast<struct sockaddr*>(&dest), sizeof(dest));
-  return rc == 0 || (errno != ENETUNREACH && errno != EHOSTUNREACH);
+  int rc = ::connect(sock, (struct sockaddr*)&storage, sizeof(storage));
+  return (rc == 0) || (errno != ENETUNREACH && errno != EHOSTUNREACH);
 }
 
-bool WireguardUtilsLinux::updatePeer(const InterfaceConfig& config) {
+bool WireguardUtilsLinux::updatePeer(const WireguardPeer* config) {
   wg_device* device = static_cast<wg_device*>(calloc(1, sizeof(*device)));
   if (!device) {
     logger.error() << "Allocation failure";
@@ -238,51 +246,36 @@ bool WireguardUtilsLinux::updatePeer(const InterfaceConfig& config) {
   }
   device->first_peer = device->last_peer = peer;
 
-  logger.debug() << "Adding peer" << logger.keys(config.m_serverPublicKey);
+  logger.debug() << "Adding peer" << logger.keys(config->pubkey());
 
   // Public Key
-  wg_key_from_base64(peer->public_key, qPrintable(config.m_serverPublicKey));
-  // Prefer IPv4, but fall back to IPv6 on IPv6-only networks.
-  const bool useIPv4 = !config.m_serverIpv4AddrIn.isNull() &&
-                       (config.m_serverIpv6AddrIn.isNull() ||
-                        hasRouteToIPv4(config.m_serverIpv4AddrIn));
-  const QString endpointAddr =
-      useIPv4 ? config.m_serverIpv4AddrIn : config.m_serverIpv6AddrIn;
-  if (!setPeerEndpoint(&peer->endpoint.addr, endpointAddr,
-                       config.m_serverPort)) {
-    logger.error() << "Failed to set peer endpoint for" << config.m_hopType;
+  wg_key_from_base64(peer->public_key, qPrintable(config->pubkey()));
+  if (!config->toSockAddr(&peer->endpoint.addr, sizeof(peer->endpoint.addr))) {
+    logger.error() << "Failed to set peer endpoint";
     return false;
   }
 
   // Configure the allowed addresses for this peer.
-  if ((config.m_hopType == InterfaceConfig::SingleHop) ||
-      (config.m_hopType == InterfaceConfig::MultiHopExit)) {
-    if (!config.m_deviceIpv4Address.isNull()) {
-      addPeerPrefix(peer, IPAddress("0.0.0.0/0"));
+  for (const IPAddress& ip : config->m_allowedips) {
+    bool ok = addPeerPrefix(peer, ip);
+    if (!ok) {
+      logger.error() << "Invalid IP address:" << ip.toString();
+      return false;
     }
-    if (!config.m_deviceIpv6Address.isNull()) {
-      addPeerPrefix(peer, IPAddress("::/0"));
-    }
-  } else if (config.m_hopType == InterfaceConfig::MultiHopEntry) {
-    // Add allowed addresses for the multihop entry server(s)
-    for (const IPAddress& ip : config.m_allowedIPAddressRanges) {
-      bool ok = addPeerPrefix(peer, ip);
-      if (!ok) {
-        logger.error() << "Invalid IP address:" << ip.toString();
-        return false;
-      }
+  }
 
-      // Direct multihop exit destinations to use the wireguard table.
-      rtmIncludePeer(RTM_NEWRULE, ip, NLM_F_CREATE | NLM_F_REPLACE);
-    }
+  // Direct multihop exit destinations to use the wireguard table.
+  if (config->m_multihop) {
+    rtmIncludePeer(RTM_NEWRULE, config->m_address,
+                   NLM_F_CREATE | NLM_F_REPLACE);
   }
 
   // Update the firewall to mark inbound traffic from the server.
-  if (!m_firewall.markInbound(endpointAddr)) {
+  if (!m_firewall.markInbound(config->m_address.toString())) {
     return false;
   }
 
-  m_peerEndpoints[config.m_serverPublicKey] = endpointAddr;
+  m_peerEndpoints[config->pubkey()] = config->m_address;
 
   // Set/update peer
   strncpy(device->name, WG_INTERFACE, IFNAMSIZ);
@@ -292,14 +285,14 @@ bool WireguardUtilsLinux::updatePeer(const InterfaceConfig& config) {
       (wg_peer_flags)(WGPEER_HAS_PUBLIC_KEY | WGPEER_REPLACE_ALLOWEDIPS |
                       WGPEER_HAS_PERSISTENT_KEEPALIVE_INTERVAL);
   if (wg_set_device(device) != 0) {
-    logger.error() << "Failed to set the new peer" << config.m_hopType;
+    logger.error() << "Failed to set the new peer";
     return false;
   }
 
   return true;
 }
 
-bool WireguardUtilsLinux::deletePeer(const InterfaceConfig& config) {
+bool WireguardUtilsLinux::deletePeer(const WireguardPeer* config) {
   wg_device* device = static_cast<wg_device*>(calloc(1, sizeof(*device)));
   if (!device) {
     logger.error() << "Allocation failure";
@@ -314,23 +307,21 @@ bool WireguardUtilsLinux::deletePeer(const InterfaceConfig& config) {
   }
   device->first_peer = device->last_peer = peer;
 
-  logger.debug() << "Removing peer" << logger.keys(config.m_serverPublicKey);
+  logger.debug() << "Removing peer" << logger.keys(config->pubkey());
 
   // Public Key
   peer->flags = (wg_peer_flags)(WGPEER_HAS_PUBLIC_KEY | WGPEER_REMOVE_ME);
-  wg_key_from_base64(peer->public_key, qPrintable(config.m_serverPublicKey));
+  wg_key_from_base64(peer->public_key, qPrintable(config->pubkey()));
 
   // Clear routing policy tweaks for multihop.
-  if (config.m_hopType == InterfaceConfig::MultiHopEntry) {
-    for (const IPAddress& ip : config.m_allowedIPAddressRanges) {
-      rtmIncludePeer(RTM_DELRULE, ip);
-    }
+  if (config->m_multihop) {
+    rtmIncludePeer(RTM_DELRULE, config->m_address);
   }
 
   // Clear firewall settings for this server.
-  const QString endpointAddr = m_peerEndpoints.take(config.m_serverPublicKey);
-
-  if (!endpointAddr.isEmpty() && !m_firewall.clearInbound(endpointAddr)) {
+  const QHostAddress endpointAddr = m_peerEndpoints.take(config->pubkey());
+  if (!endpointAddr.isNull() &&
+      !m_firewall.clearInbound(endpointAddr.toString())) {
     return false;
   }
 
@@ -428,66 +419,6 @@ QStringList WireguardUtilsLinux::currentInterfaces() {
   }
   free(deviceNames);
   return devices;
-}
-
-bool WireguardUtilsLinux::setPeerEndpoint(struct sockaddr* sa,
-                                          const QString& address, int port) {
-  QString portString = QString::number(port);
-
-  struct addrinfo hints;
-  memset(&hints, 0, sizeof(hints));
-  hints.ai_family = AF_UNSPEC;
-  hints.ai_socktype = SOCK_DGRAM;
-  hints.ai_protocol = IPPROTO_UDP;
-
-  struct addrinfo* resolved = nullptr;
-  auto guard = qScopeGuard([&] { freeaddrinfo(resolved); });
-  int retries = 15;
-
-  for (unsigned int timeout = 1000000;;
-       timeout = std::min((unsigned int)20000000, timeout * 6 / 5)) {
-    int rv = getaddrinfo(address.toLocal8Bit(), portString.toLocal8Bit(),
-                         &hints, &resolved);
-    if (!rv) {
-      break;
-    }
-
-    /* The set of return codes that are "permanent failures". All other
-     * possibilities are potentially transient.
-     *
-     * This is according to https://sourceware.org/glibc/wiki/NameResolver which
-     * states: "From the perspective of the application that calls getaddrinfo()
-     * it perhaps doesn't matter that much since EAI_FAIL, EAI_NONAME and
-     * EAI_NODATA are all permanent failure codes and the causes are all
-     * permanent failures in the sense that there is no point in retrying
-     * later."
-     *
-     * So this is what we do, except FreeBSD removed EAI_NODATA some time ago,
-     * so that's conditional.
-     */
-    if (rv == EAI_NONAME || rv == EAI_FAIL ||
-#ifdef EAI_NODATA
-        rv == EAI_NODATA ||
-#endif
-        (retries >= 0 && !retries--)) {
-      logger.error() << "Failed to resolve the address endpoint";
-      return false;
-    }
-
-    logger.warning() << "Trying again in" << (timeout / 1000000.0) << "seconds";
-    usleep(timeout);
-  }
-
-  if ((resolved->ai_family == AF_INET &&
-       resolved->ai_addrlen == sizeof(struct sockaddr_in)) ||
-      (resolved->ai_family == AF_INET6 &&
-       resolved->ai_addrlen == sizeof(struct sockaddr_in6))) {
-    memcpy(sa, resolved->ai_addr, resolved->ai_addrlen);
-    return true;
-  }
-
-  logger.error() << "Invalid endpoint" << address;
-  return false;
 }
 
 bool WireguardUtilsLinux::addPeerPrefix(wg_peer* peer,
@@ -609,7 +540,7 @@ bool WireguardUtilsLinux::rtmSendRoute(int action, const IPAddress& dest,
   return (result == static_cast<ssize_t>(nlmsg->nlmsg_len));
 }
 
-bool WireguardUtilsLinux::rtmIncludePeer(int action, const IPAddress& prefix,
+bool WireguardUtilsLinux::rtmIncludePeer(int action, const QHostAddress& addr,
                                          int flags) {
   constexpr size_t fib_max_size = sizeof(struct fib_rule_hdr) +
                                   RTA_SPACE(sizeof(struct in6_addr)) +
@@ -635,18 +566,19 @@ bool WireguardUtilsLinux::rtmIncludePeer(int action, const IPAddress& prefix,
   rule->table = RT_TABLE_UNSPEC;
   rule->action = FR_ACT_TO_TBL;
   rule->flags = 0;
-  rule->dst_len = prefix.prefixLength();
   nlmsg_append_attr32(nlmsg, sizeof(buf), FRA_FWMARK, WG_FIREWALL_MARK);
   nlmsg_append_attr32(nlmsg, sizeof(buf), FRA_TABLE, WG_ROUTE_TABLE);
 
-  if (prefix.protocol() == QAbstractSocket::IPv6Protocol) {
-    Q_IPV6ADDR dst = prefix.toIPv6Address();
+  if (addr.protocol() == QAbstractSocket::IPv6Protocol) {
+    Q_IPV6ADDR dst = addr.toIPv6Address();
     nlmsg_append_attr(nlmsg, sizeof(buf), FRA_DST, &dst, sizeof(dst));
     rule->family = AF_INET6;
-  } else if (prefix.protocol() == QAbstractSocket::IPv4Protocol) {
-    quint32 dst = prefix.toIPv4Address();
+    rule->dst_len = 128;
+  } else if (addr.protocol() == QAbstractSocket::IPv4Protocol) {
+    quint32 dst = addr.toIPv4Address();
     nlmsg_append_attr32(nlmsg, sizeof(buf), FRA_DST, htonl(dst));
     rule->family = AF_INET;
+    rule->dst_len = 32;
   } else {
     return false;
   }

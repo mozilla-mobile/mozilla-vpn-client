@@ -26,25 +26,28 @@ class WireguardUtilsLinux final : public WireguardUtils {
   bool addInterface(const InterfaceConfig& config) override;
   bool deleteInterface() override;
 
-  bool updatePeer(const InterfaceConfig& config) override;
-  bool deletePeer(const InterfaceConfig& config) override;
+  bool updatePeer(const WireguardPeer* config) override;
+  bool deletePeer(const WireguardPeer* config) override;
   QList<PeerStatus> getPeerStatus() override;
 
   bool updateRoutePrefix(const IPAddress& prefix) override;
   bool deleteRoutePrefix(const IPAddress& prefix) override;
   bool excludeLocalNetworks(const QList<IPAddress>& lanAddressRanges) override;
 
+  bool isRouteReachable(const QHostAddress& address) override;
+
   void excludeCgroup(const QString& cgroup);
   void resetCgroup(const QString& cgroup);
   void resetAllCgroups();
 
+  static inline constexpr const uint32_t WG_FIREWALL_MARK = 0xca6c;
+
  private:
   QStringList currentInterfaces();
-  bool setPeerEndpoint(struct sockaddr* sa, const QString& address, int port);
   bool addPeerPrefix(struct wg_peer* peer, const IPAddress& prefix);
 
   bool rtmSendRule(int action, int flags, int addrfamily);
-  bool rtmIncludePeer(int action, const IPAddress& prefix, int flags = 0);
+  bool rtmIncludePeer(int action, const QHostAddress& prefix, int flags = 0);
   bool rtmSendRoute(int action, const IPAddress& prefix, int type,
                     int flags = 0);
 
@@ -74,7 +77,7 @@ class WireguardUtilsLinux final : public WireguardUtils {
 
   // Maps server public key to the endpoint address marked in updatePeer(),
   // so we can clear that address in deletePeer()
-  QHash<QString, QString> m_peerEndpoints;
+  QHash<QString, QHostAddress> m_peerEndpoints;
 
  private slots:
   void nlsockReady();

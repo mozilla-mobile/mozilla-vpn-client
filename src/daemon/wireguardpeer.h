@@ -12,6 +12,8 @@
 
 #include "ipaddress.h"
 
+struct sockaddr;
+
 class WireguardPeer : public QObject {
   Q_OBJECT
   Q_DISABLE_COPY_MOVE(WireguardPeer)
@@ -29,6 +31,8 @@ class WireguardPeer : public QObject {
   bool isConnected() const { return m_handshake != 0; }
   qint64 handshake() const { return m_handshake; }
 
+  struct sockaddr* toSockAddr(void* buf, size_t len) const;
+
   void setHandshake(qint64 when);
 
  signals:
@@ -36,7 +40,7 @@ class WireguardPeer : public QObject {
 
  protected:
   const QString m_pubkey;
-  qint64 m_handshake;
+  qint64 m_handshake = 0;
 };
 
 #endif  // WIREGUARDPEER_H

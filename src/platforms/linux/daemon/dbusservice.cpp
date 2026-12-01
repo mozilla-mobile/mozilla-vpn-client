@@ -17,6 +17,7 @@
 #include "leakdetector.h"
 #include "logger.h"
 #include "loghandler.h"
+#include "obfuscator/qprocessobfuscator.h"
 #include "platforms/linux/linuxutils.h"
 #include "polkithelper.h"
 
@@ -80,10 +81,10 @@ DnsUtils* DBusService::dnsutils() {
 
 Obfuscator* DBusService::createObfuscator(const InterfaceConfig& config,
                                           QObject* parent) {
-  QProcessObfuscator* obfuscator = new QProcessObfuscator(config, parent);
-  obfuscator->arguments() << QStringLiteral("--fwmark")
-                          << QString::number(WG_FIREWALL_MARK);
-  return obfuscator;
+  QProcessObfuscator* obfs = new QProcessObfuscator(config, parent);
+  obfs->arguments() << QStringLiteral("--fwmark")
+                    << QString::number(WireguardUtilsLinux::WG_FIREWALL_MARK);
+  return obfs;
 }
 
 bool DBusService::removeInterfaceIfExists() {

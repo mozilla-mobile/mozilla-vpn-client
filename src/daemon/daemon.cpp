@@ -567,16 +567,21 @@ void Daemon::checkHandshake() {
     if ((peer == nullptr) || (status.m_handshake == 0)) {
       continue;
     }
+
     logger.info() << "peer" << logger.keys(status.m_pubkey) << "connected";
     peer->setHandshake(status.m_handshake);
   }
 
   // Check again if there were connections that haven't completed a handshake.
+  int unconnected = 0;
   for (const WireguardPeer* peer : m_connections) {
     if (!peer->isConnected()) {
-      m_handshakeTimer.start();
-      return;
+      logger.debug() << "awaiting" << logger.keys(peer->pubkey());
+      unconnected++;
     }
+  }
+  if (unconnected > 0) {
+    m_handshakeTimer.start();
   }
 }
 
