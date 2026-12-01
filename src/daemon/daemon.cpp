@@ -32,6 +32,7 @@ Daemon::Daemon(QObject* parent) : QObject(parent) {
   logger.debug() << "Daemon created";
 
   m_handshakeTimer.setSingleShot(true);
+  m_handshakeTimer.setInterval(HANDSHAKE_POLL_MSEC);
   connect(&m_handshakeTimer, &QTimer::timeout, this, &Daemon::checkHandshake);
 }
 
