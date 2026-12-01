@@ -27,15 +27,16 @@ class QProcessObfuscator final : public Obfuscator {
   quint16 localPort() const override { return m_localPort; }
   static QString getObfuscatorExecutablePath();
 
+  QStringList& arguments() { return m_arguments; }
+
  private:
   quint16 parseListeningPort(const QByteArray& line) const;
-  QStringList buildArgs(const InterfaceConfig& config,
-                        quint16 listenPort) const;
+  QStringList buildArgs(const InterfaceConfig& config) const;
   // Launch the relay, blocking until it announces its listening port.
   // A non-zero listenPort forces the relay onto that local port.
   bool launch(quint16 listenPort);
 
-  const InterfaceConfig m_config;
+  QStringList m_arguments;
   QString m_binaryFile;
   QProcess m_process;
   quint16 m_localPort = 0;

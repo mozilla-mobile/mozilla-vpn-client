@@ -947,12 +947,14 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "clap",
+ "libc",
  "log",
- "nix",
  "once_cell",
  "rand",
+ "socket2 0.6.4",
  "tokio",
  "udp-over-tcp",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

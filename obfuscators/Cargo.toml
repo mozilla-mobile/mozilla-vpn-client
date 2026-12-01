@@ -14,12 +14,14 @@ path = "src/main.rs"
 
 [dependencies]
 rand = "0.8"
+libc = "0.2"
 log = "0.4"
 base64 = "0.22"
 once_cell = "1.21.4"
+socket2 = "0.6"
 tokio = { version = "1", features = ["rt", "macros", "time", "net"] }
 udp-over-tcp = { git = "https://github.com/mullvad/udp-over-tcp", rev = "5c6d8f44a5aa12ed9bb4ae51dd17e5e22e5ec303" }
 clap = { version = "=4.5.20", features = ["derive"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-nix = { version = "0.31.2", features = ["socket"] }
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = "0.61"

@@ -78,6 +78,14 @@ DnsUtils* DBusService::dnsutils() {
   return m_dnsutils;
 }
 
+Obfuscator* DBusService::createObfuscator(const InterfaceConfig& config,
+                                          QObject* parent) {
+  QProcessObfuscator* obfuscator = new QProcessObfuscator(config, parent);
+  obfuscator->arguments() << QStringLiteral("--fwmark")
+                          << QString::number(WG_FIREWALL_MARK);
+  return obfuscator;
+}
+
 bool DBusService::removeInterfaceIfExists() {
   if (m_wgutils->interfaceExists()) {
     logger.warning() << "Device already exists. Let's remove it.";

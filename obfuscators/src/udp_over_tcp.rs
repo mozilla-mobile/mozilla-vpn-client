@@ -4,12 +4,17 @@
 
 use std::io;
 use std::net::SocketAddr;
+use std::num::NonZero;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use socket2::Socket;
 use tokio::runtime::Runtime;
 use udp_over_tcp::{TcpOptions, Udp2Tcp};
+
+#[cfg(unix)]
+use std::os::fd::FromRawFd;
 
 use crate::obfuscator::{Config, Obfuscator};
 
@@ -47,6 +52,14 @@ impl UdpOverTcpObfuscator {
         let local_port = inner.local_udp_addr()?.port();
         let (socket_v4, socket_v6) = tcp_fds(&inner, server);
 
+        if let Some(ifindex) = NonZero::new(cfg.ifindex) {
+            #[cfg(windows)]
+            unsafe { Self::set_local_bind_windows(&inner, cfg.source_addr())? };
+
+            #[cfg(unix)]
+            unsafe { Self::set_local_bind_unix(&inner, ifindex, server)? };
+        }
+
         Ok(Self {
             runtime: Some(runtime),
             inner: Some(inner),
@@ -54,6 +67,21 @@ impl UdpOverTcpObfuscator {
             socket_v4,
             socket_v6,
         })
+    }
+
+    #[cfg(windows)]
+    unsafe fn set_local_bind_windows(inner: &Udp2Tcp, source: SocketAddr) -> io::Result<()> {
+        let sock = Socket::from(TcpStream::from_raw_socket(inner.remote_tcp_socket()));
+        sock.bind(source)
+    }
+
+    #[cfg(unix)]
+    unsafe fn set_local_bind_unix(inner: &Udp2Tcp, ifindex: NonZero<u32>, server: SocketAddr) -> io::Result<()> {
+        let sock = Socket::from_raw_fd(inner.remote_tcp_fd());
+        match server {
+            SocketAddr::V4(_) => sock.bind_device_by_index_v4(Some(ifindex)),
+            SocketAddr::V6(_) => sock.bind_device_by_index_v6(Some(ifindex)),
+        }.map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))
     }
 }
 

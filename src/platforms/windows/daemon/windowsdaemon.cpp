@@ -52,6 +52,14 @@ WindowsDaemon::~WindowsDaemon() {
   logger.debug() << "Daemon released";
 }
 
+Obfuscator* WindowsDaemon::createObfuscator(const InterfaceConfig& config,
+                                          QObject* parent) {
+  QProcessObfuscator* obfuscator = new QProcessObfuscator(config, parent);
+  obfuscator->arguments() << QStringLiteral("--interface")
+                          << m_wgutils->interfaceName();
+  return obfuscator;
+}
+
 bool WindowsDaemon::run(Op op, const InterfaceConfig& config) {
   if (!m_splitTunnelManager) {
     if (config.m_vpnDisabledApps.length() > 0) {

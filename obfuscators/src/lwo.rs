@@ -37,6 +37,7 @@ pub struct LwoObfuscator {
 impl LwoObfuscator {
     pub fn new(cfg: &Config) -> io::Result<Self> {
         let server = cfg.server_addr();
+        let source = cfg.source_addr(&server);
         let server_public_key = cfg.server_public_key.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -67,10 +68,8 @@ impl LwoObfuscator {
         let fwmark = cfg.fwmark;
         let (local, remote) = runtime.block_on(async {
             let local = UdpSocket::bind(("127.0.0.1", listen_port)).await?;
-            let remote = match server {
-                SocketAddr::V4(_) => UdpSocket::bind(("0.0.0.0", 0)).await?,
-                SocketAddr::V6(_) => UdpSocket::bind(("::", 0)).await?,
-            };
+            let remote = UdpSocket::bind(source).await?;
+
             // Protect the outbound socket so its packets are routed around the
             // VPN tunnel instead of back into it.
             // Leave the socket unconnected and explicitly specify the server address with
@@ -202,9 +201,14 @@ fn socket_fd(_s: &UdpSocket) -> i32 {
 /// its traffic out of the VPN tunnel (avoiding a routing loop)
 #[cfg(target_os = "linux")]
 fn set_fwmark(socket: &UdpSocket, fwmark: u32) -> io::Result<()> {
-    use nix::sys::socket::{setsockopt, sockopt};
-    setsockopt(socket, sockopt::Mark, &fwmark)
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("failed to set SO_MARK: {e}")))
+    use socket2::Socket;
+    use std::os::unix::io::AsRawFd;
+    use std::os::unix::io::FromRawFd;
+    unsafe {
+        Socket::from_raw_fd(socket.as_raw_fd())
+            .set_mark(fwmark)
+            .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("failed to set SO_MARK: {e}")))
+    }
 }
 
 // WG message types, copied from gotatun

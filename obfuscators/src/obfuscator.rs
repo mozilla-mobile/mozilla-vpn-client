@@ -12,6 +12,9 @@ use std::str::FromStr;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 
+#[cfg(windows)]
+use windows_sys::Win32::{Networking::WinSock, NetworkManagement::IpHelper};
+
 pub const WG_KEY_LEN: usize = 32;
 
 /// An obfuscator is a self-contained proxy. Implementations bind their own
@@ -88,6 +91,8 @@ pub struct ObfuscatorConfig {
     /// Local UDP port the obfuscator should listen on (127.0.0.1).
     /// 0 = let the OS pick a free port.
     pub listen_port: u16,
+    /// Local interface to bind to.
+    pub ifindex: u32,
     // Wireguard keys required by LWO
     pub server_public_key: *const c_char,
     pub public_key: *const c_char,
@@ -105,6 +110,7 @@ pub struct Config {
     pub server_ipv6: Option<Ipv6Addr>,
     pub server_port: u16,
     pub listen_port: u16,
+    pub ifindex: u32,
     pub server_public_key: Option<[u8; WG_KEY_LEN]>,
     pub lwo_version: LwoVersion,
     #[cfg(target_os = "linux")]
@@ -138,6 +144,7 @@ impl Config {
             server_ipv6,
             server_port: cfg.server_port,
             listen_port: cfg.listen_port,
+            ifindex: cfg.ifindex,
             server_public_key,
             lwo_version: LwoVersion::from_u32(cfg.lwo_version),
             #[cfg(target_os = "linux")]
@@ -152,6 +159,56 @@ impl Config {
             (None, None) => unreachable!("from_c rejects configs with no address"),
         };
         SocketAddr::new(ip, self.server_port)
+    }
+
+    #[cfg(not(windows))]
+    pub fn source_addr(&self, server: &SocketAddr) -> SocketAddr {
+        let ipaddr = match server {
+            SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+        };
+        SocketAddr::new(ipaddr, 0)
+    }
+
+    #[cfg(windows)]
+    pub fn source_addr(&self, server: &SocketAddr) -> SocketAddr {
+        let family = match server {
+            SocketAddr::V4(_) => WinSock::AF_INET,
+            SocketAddr::V6(_) => WinSock::AF_INET6,
+        };
+        let mut ipaddr = match server {
+            SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+        };
+
+        if self.ifindex == 0 {
+            return SocketAddr::new(ipaddr, 0);
+        }
+
+        let mut mib: *mut MIB_UNICASTIPADDRESS_TABLE = ptr::null_mut();
+        let result = unsafe { IpHelper.GetUnicastIpAddressTable(family, &mib) };
+        if result != 0 {
+            return None;
+        }
+
+        let mut state = WinSock::IpDadStateInvalid;
+        for i in 0..mib.NumEntries {
+            if mib.Table[i].InterfaceIndex != ifindex {
+                continue;
+            }
+            if mib.Table[i].SkipAsSource {
+                continue;
+            }
+            if mib.Table[i].DadState <= state {
+                continue;
+            }
+            ipaddr = match mib.Table[i].Address.si_family {
+                WinSock::AF_INET => IpAddr::V4(mib.Table[i].Address.Ipv4.sin_addr),
+                WinSock::AF_INET6 => IpAddr::V6(mib.Table[i].Address.Ipv6.sin6_addr),
+            };
+        }
+        unsafe { IpHelper.FreeMibTable(mib) };
+        SocketAddr::new(ipaddr, 0)
     }
 }
 
@@ -176,4 +233,12 @@ unsafe fn parse_wg_key(p: *const c_char) -> Option<[u8; WG_KEY_LEN]> {
     }
     let decoded = BASE64.decode(s).ok()?;
     decoded.try_into().ok()
+}
+
+unsafe fn parse_cstring(p: *const c_char) -> Option<String> {
+    if p.is_null() {
+        return None;
+    }
+    let utf8 = CStr::from_ptr(p).to_bytes().to_vec();
+    String::from_utf8(utf8).ok()
 }

@@ -49,6 +49,9 @@ class Daemon : public QObject {
   virtual bool supportServerSwitching(const InterfaceConfig& config) const;
   virtual bool switchServer(const InterfaceConfig& config);
 
+  virtual Obfuscator* createObfuscator(const InterfaceConfig& config,
+                                       QObject* parent) { return nullptr; }
+
  signals:
   void connected(const QString& pubkey);
   /**
@@ -61,7 +64,6 @@ class Daemon : public QObject {
 
  private:
   bool maybeUpdateResolvers(const InterfaceConfig& config);
-  Obfuscator* createObfuscator(const InterfaceConfig& config, QObject* parent);
 
  protected:
   virtual bool run(Op op, const InterfaceConfig& config) {

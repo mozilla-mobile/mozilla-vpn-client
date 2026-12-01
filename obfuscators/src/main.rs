@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-use std::ffi::{c_char, CStr};
+use std::ffi::{c_char, CStr, CString};
+use libc::if_nametoindex;
 use std::net::IpAddr;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
@@ -39,6 +40,9 @@ struct CommonArgs {
     /// Local UDP port to listen on (127.0.0.1). Defaults to OS-assigned.
     #[arg(short, long, value_parser = parse_nonzero_port)]
     listen_port: Option<u16>,
+    /// Bind to a local interface
+    #[arg(short = 'i', long = "interface", value_parser = parse_ifindex)]
+    ifindex: u32,
     /// Fwmark applied to the obfuscator's outbound socket (Linux only).
     #[cfg(target_os = "linux")]
     #[arg(long)]
@@ -87,6 +91,21 @@ fn parse_nonzero_port(s: &str) -> Result<u16, String> {
     Ok(port)
 }
 
+fn parse_ifindex(s: &str) -> Result<u32, String> {
+    if let Ok(ifindex) = s.parse::<u32>() {
+        return if ifindex != 0 { Ok(ifindex) } else { Err("invalid ifindex".to_string()) };
+    }
+
+    // Get the ifindex from an interface name.
+    let cstr = CString::new(s).map_err(|_| format!("invalid interface '{s}'"))?;
+    let ifindex = unsafe { if_nametoindex(cstr.as_ptr()) };
+    if ifindex == 0 {
+        Err(format!("no such interface '{s}'"))
+    } else {
+        Ok(ifindex)
+    }
+}
+
 fn parse_wg_key(s: &str) -> Result<[u8; 32], String> {
     let decoded = base64::engine::general_purpose::STANDARD
         .decode(s)
@@ -104,6 +123,7 @@ fn main() -> ExitCode {
         server,
         port,
         listen_port,
+        ifindex,
         #[cfg(target_os = "linux")]
         fwmark,
     } = cli.common;
@@ -120,6 +140,7 @@ fn main() -> ExitCode {
             server_ipv6,
             server_port: port,
             listen_port: listen_port.unwrap_or(0),
+            ifindex,
             server_public_key: None,
             lwo_version: LwoVersion::V1,
             #[cfg(target_os = "linux")]
@@ -136,6 +157,7 @@ fn main() -> ExitCode {
             server_ipv6,
             server_port: port,
             listen_port: listen_port.unwrap_or(0),
+            ifindex,
             server_public_key: Some(server_public_key),
             lwo_version: lwo_version.into(),
             #[cfg(target_os = "linux")]

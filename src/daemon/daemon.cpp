@@ -20,12 +20,6 @@
 #include "obfuscator/obfuscator.h"
 #include "wireguardutils.h"
 
-#if defined(MZ_WASM) || defined(MZ_IOS)
-#  include "obfuscator/dummyobfuscator.h"
-#else
-#  include "obfuscator/qprocessobfuscator.h"
-#endif
-
 constexpr int HANDSHAKE_POLL_MSEC = 250;
 
 namespace {
@@ -219,12 +213,10 @@ bool Daemon::activateObfuscator(const InterfaceConfig& config,
   // endpoint so WireGuard talks to it instead of the real server.
   // For multi-hop configure obfuscator only on the entry node.
   Obfuscator* obfuscator = createObfuscator(config, peer);
-
-#if defined(MZ_WINDOWS)
-  // Add exclusion route for exit server to prevent loopbacks
-  QList<IPAddress> obfuscatorServer(IPAddress(peer->m_address));
-  wgutils()->excludeLocalNetworks(obfuscatorServer);
-#endif
+  if (!obfuscator) {
+    logger.warning() << "Obfuscation is not supported on this platform";
+    return false;
+  }
 
   if (!obfuscator->start()) {
     logger.error() << "Failed to start obfuscator"
@@ -351,14 +343,6 @@ QString Daemon::logs() {
 }
 
 void Daemon::cleanLogs() { LogHandler::instance()->cleanupLogs(); }
-
-Obfuscator* Daemon::createObfuscator(const InterfaceConfig& cfg, QObject* p) {
-#if defined(MZ_WASM) || defined(MZ_IOS)
-  return new DummyObfuscator(cfg, p);
-#else
-  return new QProcessObfuscator(cfg, p);
-#endif
-}
 
 bool Daemon::supportServerSwitching(const InterfaceConfig& config) const {
   if (!m_config.isValid()) {

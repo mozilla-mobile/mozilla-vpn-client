@@ -14,24 +14,21 @@
 #include "logger.h"
 
 constexpr int OBFUSCATOR_PROC_TIMEOUT_MS = 5000;
-// SO_MARK set is not available in the Flatpak sandbox, so we only use it on
-// non-Flatpak Linux builds.
-#if defined(MZ_LINUX) && !defined(MZ_FLATPAK)
-constexpr uint32_t WG_FIREWALL_MARK = 0xca6c;
-#endif
 
 namespace {
 Logger logger("QProcessObfuscator");
 }
 
 QProcessObfuscator::QProcessObfuscator(const InterfaceConfig& cfg, QObject* p)
-    : Obfuscator(p), m_config(cfg) {
+    : Obfuscator(p) {
   MZ_COUNT_CTOR(QProcessObfuscator);
 
   QString obfuscatorExecPath = getObfuscatorExecutablePath();
   if (obfuscatorExecPath.isEmpty()) {
     return;
   }
+
+  m_arguments = buildArgs(cfg);
 
   if (!QFileInfo::exists(obfuscatorExecPath)) {
     logger.error() << "Obfuscator binary not found at" << obfuscatorExecPath;
@@ -61,11 +58,13 @@ bool QProcessObfuscator::launch(quint16 listenPort) {
     return false;
   }
 
-  const QStringList args = buildArgs(m_config, listenPort);
+  QStringList args = m_arguments;
   if (args.isEmpty()) {
-    logger.error() << "Unsupported obfuscation method"
-                   << m_config.m_obfuscationMethod;
+    logger.error() << "Unsupported obfuscation method";
     return false;
+  }
+  if (listenPort != 0) {
+    args << QStringLiteral("--listen-port") << QString::number(listenPort);
   }
   m_process.setProgram(m_binaryFile);
   m_process.setArguments(args);
@@ -113,8 +112,7 @@ quint16 QProcessObfuscator::parseListeningPort(const QByteArray& line) const {
   return ok ? port : 0;
 }
 
-QStringList QProcessObfuscator::buildArgs(const InterfaceConfig& config,
-                                          quint16 listenPort) const {
+QStringList QProcessObfuscator::buildArgs(const InterfaceConfig& config) const {
   QStringList args;
 
   const QString server = !config.m_serverIpv4AddrIn.isEmpty()
@@ -122,12 +120,6 @@ QStringList QProcessObfuscator::buildArgs(const InterfaceConfig& config,
                              : config.m_serverIpv6AddrIn;
   args << QStringLiteral("--server") << server;
   args << QStringLiteral("--port") << QString::number(config.m_serverPort);
-  if (listenPort != 0) {
-    args << QStringLiteral("--listen-port") << QString::number(listenPort);
-  }
-#if defined(MZ_LINUX) && !defined(MZ_FLATPAK)
-  args << QStringLiteral("--fwmark") << QString::number(WG_FIREWALL_MARK);
-#endif
 
   switch (config.m_obfuscationMethod) {
     case Server::ObfuscationMethod::UdpOverTcp:
@@ -167,18 +159,16 @@ void QProcessObfuscator::stop() {
     return;
   }
   logger.debug() << "Stopping obfuscator";
-#if defined(MZ_WINDOWS)
-  // On Windows terminate() posts WM_CLOSE, which a console app without a
-  // message loop never receives so we just kill it.
-  m_process.kill();
-  m_process.waitForFinished(OBFUSCATOR_PROC_TIMEOUT_MS);
-#else
+
+#if !defined(MZ_WINDOWS)
   m_process.terminate();
-  if (!m_process.waitForFinished(OBFUSCATOR_PROC_TIMEOUT_MS)) {
-    m_process.kill();
-    m_process.waitForFinished(OBFUSCATOR_PROC_TIMEOUT_MS);
+  if (m_process.waitForFinished(OBFUSCATOR_PROC_TIMEOUT_MS)) {
+    return;
   }
 #endif
+
+  m_process.kill();
+  m_process.waitForFinished(OBFUSCATOR_PROC_TIMEOUT_MS);
 }
 
 QProcessObfuscator::~QProcessObfuscator() {
