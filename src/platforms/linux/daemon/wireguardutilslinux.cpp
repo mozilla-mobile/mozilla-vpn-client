@@ -266,8 +266,7 @@ bool WireguardUtilsLinux::updatePeer(const WireguardPeer* config) {
 
   // Direct multihop exit destinations to use the wireguard table.
   if (config->m_multihop) {
-    rtmIncludePeer(RTM_NEWRULE, config->m_address,
-                   NLM_F_CREATE | NLM_F_REPLACE);
+    rtmIncludePeer(RTM_NEWRULE, config, NLM_F_CREATE | NLM_F_REPLACE);
   }
 
   // Update the firewall to mark inbound traffic from the server.
@@ -315,7 +314,7 @@ bool WireguardUtilsLinux::deletePeer(const WireguardPeer* config) {
 
   // Clear routing policy tweaks for multihop.
   if (config->m_multihop) {
-    rtmIncludePeer(RTM_DELRULE, config->m_address);
+    rtmIncludePeer(RTM_DELRULE, config);
   }
 
   // Clear firewall settings for this server.
@@ -540,10 +539,11 @@ bool WireguardUtilsLinux::rtmSendRoute(int action, const IPAddress& dest,
   return (result == static_cast<ssize_t>(nlmsg->nlmsg_len));
 }
 
-bool WireguardUtilsLinux::rtmIncludePeer(int action, const QHostAddress& addr,
+bool WireguardUtilsLinux::rtmIncludePeer(int action, const WireguardPeer* peer,
                                          int flags) {
   constexpr size_t fib_max_size = sizeof(struct fib_rule_hdr) +
                                   RTA_SPACE(sizeof(struct in6_addr)) +
+                                  RTA_SPACE(sizeof(struct fib_rule_port_range)) +
                                   2 * RTA_SPACE(sizeof(quint32));
 
   char buf[NLMSG_SPACE(fib_max_size)];
@@ -569,19 +569,24 @@ bool WireguardUtilsLinux::rtmIncludePeer(int action, const QHostAddress& addr,
   nlmsg_append_attr32(nlmsg, sizeof(buf), FRA_FWMARK, WG_FIREWALL_MARK);
   nlmsg_append_attr32(nlmsg, sizeof(buf), FRA_TABLE, WG_ROUTE_TABLE);
 
-  if (addr.protocol() == QAbstractSocket::IPv6Protocol) {
-    Q_IPV6ADDR dst = addr.toIPv6Address();
+  if (peer->m_address.protocol() == QAbstractSocket::IPv6Protocol) {
+    Q_IPV6ADDR dst = peer->m_address.toIPv6Address();
     nlmsg_append_attr(nlmsg, sizeof(buf), FRA_DST, &dst, sizeof(dst));
     rule->family = AF_INET6;
     rule->dst_len = 128;
-  } else if (addr.protocol() == QAbstractSocket::IPv4Protocol) {
-    quint32 dst = addr.toIPv4Address();
+  } else if (peer->m_address.protocol() == QAbstractSocket::IPv4Protocol) {
+    quint32 dst = peer->m_address.toIPv4Address();
     nlmsg_append_attr32(nlmsg, sizeof(buf), FRA_DST, htonl(dst));
     rule->family = AF_INET;
     rule->dst_len = 32;
   } else {
     return false;
   }
+
+  struct fib_rule_port_range range;
+  range.start = peer->m_port;
+  range.end = peer->m_port;
+  nlmsg_append_attr(nlmsg, sizeof(buf), FRA_DPORT_RANGE, &range, sizeof(range));
 
   ssize_t result =
       sendto(m_nlsock, buf, nlmsg->nlmsg_len, 0,

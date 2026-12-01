@@ -47,7 +47,7 @@ class WireguardUtilsLinux final : public WireguardUtils {
   bool addPeerPrefix(struct wg_peer* peer, const IPAddress& prefix);
 
   bool rtmSendRule(int action, int flags, int addrfamily);
-  bool rtmIncludePeer(int action, const QHostAddress& prefix, int flags = 0);
+  bool rtmIncludePeer(int action, const WireguardPeer* peer, int flags = 0);
   bool rtmSendRoute(int action, const IPAddress& prefix, int type,
                     int flags = 0);
 
