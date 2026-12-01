@@ -110,7 +110,7 @@ AppPermission::AppPermission(AppListProvider* provider, QObject* parent)
 
 AppPermission::~AppPermission() {
   MZ_COUNT_DTOR(AppPermission);
-  Q_ASSERT(s_instance = this);
+  Q_ASSERT(s_instance == this);
   s_instance = nullptr;
 }
 
