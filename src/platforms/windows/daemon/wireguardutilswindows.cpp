@@ -364,7 +364,7 @@ bool WireguardUtilsWindows::deleteInterface() {
   return true;
 }
 
-bool WireguardUtilsWindows::updatePeer(const InterfaceConfig& config) {
+bool WireguardUtilsWindows::updatePeer(const WireguardPeer* config) {
   // Enable the windows firewall for this peer.
   if (!m_firewall->enablePeerTraffic(config)) {
     return false;
@@ -380,46 +380,19 @@ bool WireguardUtilsWindows::updatePeer(const InterfaceConfig& config) {
   auto wgnt_conf = WireGuardNTConfig{.interface{.PeersCount = 1}};
   wgnt_conf.peer.PersistentKeepalive = WG_KEEPALIVE_PERIOD;
 
-  bool hasIpv4 = true;
-
   // Exclude the server address, except for multihop exit servers.
-  if (m_routeMonitor && (config.m_hopType != InterfaceConfig::MultiHopExit)) {
-    if (!config.m_serverIpv4AddrIn.isEmpty()) {
-      IPAddress serverIpv4(config.m_serverIpv4AddrIn);
-      m_routeMonitor->addExclusionRoute(serverIpv4);
-      hasIpv4 = m_routeMonitor->getExclusionRouteLuid(serverIpv4) != 0;
-    }
-    if (!config.m_serverIpv6AddrIn.isEmpty()) {
-      m_routeMonitor->addExclusionRoute(IPAddress(config.m_serverIpv6AddrIn));
-    }
+  if (!config->m_multihop) {
+    m_routeMonitor->addExclusionRoute(config->m_address);
   }
 
-  // Prefer IPv4, but fall back to IPv6 on IPv6-only networks.
-  const bool useIPv4 = !config.m_serverIpv4AddrIn.isEmpty() &&
-                       (config.m_serverIpv6AddrIn.isEmpty() || hasIpv4);
-
-  if (useIPv4) {
-    wgnt_conf.peer.Endpoint.si_family = AF_INET;
-    wgnt_conf.peer.Endpoint.Ipv4.sin_family = AF_INET;
-    wgnt_conf.peer.Endpoint.Ipv4.sin_port = htons(config.m_serverPort);
-    if (!InetPtonA(AF_INET, qPrintable(config.m_serverIpv4AddrIn),
-                   &wgnt_conf.peer.Endpoint.Ipv4.sin_addr)) {
-      logger.error() << "Failed to parse m_serverIpv4AddrIn";
-      return false;
-    }
-  } else {
-    wgnt_conf.peer.Endpoint.si_family = AF_INET6;
-    wgnt_conf.peer.Endpoint.Ipv6.sin6_family = AF_INET6;
-    wgnt_conf.peer.Endpoint.Ipv6.sin6_port = htons(config.m_serverPort);
-    if (!InetPtonA(AF_INET6, qPrintable(config.m_serverIpv6AddrIn),
-                   &wgnt_conf.peer.Endpoint.Ipv6.sin6_addr)) {
-      logger.error() << "Failed to parse m_serverIpv6AddrIn";
-      return false;
-    }
+  if (!config->toSockAddr(&wgnt_conf.peer.Endpoint,
+                          sizeof(wgnt_conf.peer.Endpoint))) {
+    logger.error() << "Failed to set peer endpoint";
+    return false;
   }
 
   const auto peerPubKey = QByteArray::fromBase64Encoding(
-      config.m_serverPublicKey.toUtf8(), QByteArray::Base64Encoding);
+      config->pubkey().toUtf8(), QByteArray::Base64Encoding);
   if (!peerPubKey || (peerPubKey.decoded.length() != WIREGUARD_KEY_LENGTH)) {
     logger.error() << "Failed to parse peer public key";
     return false;
@@ -431,10 +404,8 @@ bool WireguardUtilsWindows::updatePeer(const InterfaceConfig& config) {
       WIREGUARD_PEER_HAS_PUBLIC_KEY | WIREGUARD_PEER_HAS_PERSISTENT_KEEPALIVE |
       WIREGUARD_PEER_HAS_ENDPOINT | WIREGUARD_PEER_REPLACE_ALLOWED_IPS;
 
-  logger.debug() << "Configuring peer" << logger.keys(config.m_serverPublicKey)
-                 << "via"
-                 << (useIPv4 ? config.m_serverIpv4AddrIn
-                             : config.m_serverIpv6AddrIn);
+  logger.debug() << "Configuring peer" << logger.keys(config->pubkey())
+                 << "via" << config->m_address.toString();
 
   // Everything that has reached the wireguard adapter should be accepted
   wgnt_conf.peer.AllowedIPsCount = 2;
@@ -518,7 +489,7 @@ QList<WireguardUtils::PeerStatus> WireguardUtilsWindows::getPeerStatus() {
 /**
  * Removes a Peer matching the InterfaceConfig's Public Key
  */
-bool WireguardUtilsWindows::deletePeer(const InterfaceConfig& config) {
+bool WireguardUtilsWindows::deletePeer(const WireguardPeer* config) {
   const auto currentPeers = getPeerStatus().count();
 #pragma pack(push, 1)
   struct WireGuardNTConfig {
@@ -534,7 +505,7 @@ bool WireguardUtilsWindows::deletePeer(const InterfaceConfig& config) {
           .AllowedIPsCount = 0,
       }};
   const auto peerPubKey = QByteArray::fromBase64Encoding(
-      config.m_serverPublicKey.toUtf8(), QByteArray::Base64Encoding);
+      config->pubkey().toUtf8(), QByteArray::Base64Encoding);
   if (!peerPubKey || (peerPubKey.decoded.length() != WIREGUARD_KEY_LENGTH)) {
     logger.error() << "Failed to parse peer public key";
     return false;
@@ -549,12 +520,11 @@ bool WireguardUtilsWindows::deletePeer(const InterfaceConfig& config) {
   }
   Q_ASSERT(getPeerStatus().count() < currentPeers);
   // Clear exclustion routes for this peer.
-  if (m_routeMonitor && (config.m_hopType != InterfaceConfig::MultiHopExit)) {
-    m_routeMonitor->deleteExclusionRoute(IPAddress(config.m_serverIpv4AddrIn));
-    m_routeMonitor->deleteExclusionRoute(IPAddress(config.m_serverIpv6AddrIn));
+  if (!config->m_multihop) {
+    m_routeMonitor->deleteExclusionRoute(config->m_address);
   }
   // Disable the windows firewall for this peer.
-  m_firewall->disablePeerTraffic(config.m_serverPublicKey);
+  m_firewall->disablePeerTraffic(config->pubkey());
   return true;
 }
 
@@ -660,4 +630,12 @@ bool WireguardUtilsWindows::excludeLocalNetworks(
   }
 
   return result;
+}
+
+bool WireguardUtilsWindows::isRouteReachable(const QHostAddress& dest) {
+  if (m_routeMonitor) {
+    return m_routeMonitor->getExclusionRouteLuid(dest) != 0;
+  } else {
+    return WindowsCommons::AdapterIndexTo(dest) >= 0;
+  }
 }

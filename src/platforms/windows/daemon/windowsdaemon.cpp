@@ -20,6 +20,7 @@
 #include "dnsutilswindows.h"
 #include "leakdetector.h"
 #include "logger.h"
+#include "obfuscator/qprocessobfuscator.h"
 #include "platforms/windows/daemon/windowsfirewall.h"
 #include "platforms/windows/daemon/windowssplittunnel.h"
 #include "platforms/windows/windowscommons.h"
@@ -76,23 +77,34 @@ bool WindowsDaemon::run(Op op, const InterfaceConfig& config) {
     return true;
   }
 
+  // Configure a firewall rule for the DNS servers, if any.
+  if (!config.m_dnsServer.isEmpty()) {
+    QStringList servers(config.m_dnsServer);
+    // In some cases, we might configure a 2nd DNS server for IPv6, however
+    // this should probably be cleaned up by converting m_dnsServer into
+    // a QStringList instead.
+    if (config.m_dnsServer == config.m_serverIpv4Gateway) {
+      servers << config.m_serverIpv6Gateway;
+    }
+    if (!m_firewallManager->enablePeerDns(servers, config.m_serverPublicKey)) {
+      return false;
+    }
+  }
+
   if (config.m_vpnDisabledApps.length() > 0) {
     // Before creating the interface we need to check which adapter routes to
     // the entry server endpoint. This will be selected as the outgoing
     // interface for split-tunnelled traffic.
-    InterfaceConfig entry = config;
-
-    if (config.m_hopType == InterfaceConfig::HopType::MultiHopExit) {
-      entry =
-          m_connections.value(InterfaceConfig::HopType::MultiHopEntry).m_config;
-    } else if (config.m_hopType != InterfaceConfig::HopType::SingleHop) {
-      return true;
-    }
-
     int inetAdapterIndex = -1;
-
-    for (const QString& a :
-         {entry.m_serverIpv4AddrIn, entry.m_serverIpv6AddrIn}) {
+    QStringList candidates;
+    if (config.m_multihopPublicKey.isEmpty()) {
+      candidates << config.m_serverIpv4AddrIn;
+      candidates << config.m_serverIpv6AddrIn;
+    } else {
+      candidates << config.m_multihopIpv4AddrIn;
+      candidates << config.m_multihopIpv6AddrIn;
+    }
+    for (const QString& a : candidates) {
       if (a.isEmpty()) continue;
       inetAdapterIndex = WindowsCommons::AdapterIndexTo(QHostAddress(a));
       if (inetAdapterIndex >= 0) break;

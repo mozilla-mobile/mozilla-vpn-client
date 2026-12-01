@@ -29,6 +29,7 @@
 #include "logger.h"
 #include "platforms/windows/windowsutils.h"
 #include "winsock.h"
+#include "wireguardpeer.h"
 
 #define IPV6_ADDRESS_SIZE 16
 
@@ -264,7 +265,7 @@ bool WindowsFirewall::enableLanBypass(const QList<IPAddress>& ranges) {
   return true;
 }
 
-bool WindowsFirewall::enablePeerTraffic(const InterfaceConfig& config) {
+bool WindowsFirewall::enablePeerTraffic(const WireguardPeer* config) {
   // Start the firewall transaction
   auto result = FwpmTransactionBegin(m_sessionHandle, NULL);
   if (result != ERROR_SUCCESS) {
@@ -278,26 +279,10 @@ bool WindowsFirewall::enablePeerTraffic(const InterfaceConfig& config) {
 
   // Build the firewall rules for this peer.
   logger.info() << "Enabling traffic for peer"
-                << logger.keys(config.m_serverPublicKey);
-  if (!blockTrafficTo(config.m_allowedIPAddressRanges, LOW_WEIGHT,
-                      "Block Internet", config.m_serverPublicKey)) {
+                << logger.keys(config->pubkey());
+  if (!blockTrafficTo(config->m_allowedips, LOW_WEIGHT,
+                      "Block Internet", config->pubkey())) {
     return false;
-  }
-  if (!config.m_dnsServer.isEmpty()) {
-    if (!allowTrafficTo(QHostAddress(config.m_dnsServer), 53, HIGH_WEIGHT,
-                        "Allow DNS-Server", config.m_serverPublicKey)) {
-      return false;
-    }
-    // In some cases, we might configure a 2nd DNS server for IPv6, however
-    // this should probably be cleaned up by converting m_dnsServer into
-    // a QStringList instead.
-    if (config.m_dnsServer == config.m_serverIpv4Gateway) {
-      if (!allowTrafficTo(QHostAddress(config.m_serverIpv6Gateway), 53,
-                          HIGH_WEIGHT, "Allow extra IPv6 DNS-Server",
-                          config.m_serverPublicKey)) {
-        return false;
-      }
-    }
   }
 
   result = FwpmTransactionCommit0(m_sessionHandle);
@@ -307,6 +292,40 @@ bool WindowsFirewall::enablePeerTraffic(const InterfaceConfig& config) {
     return false;
   }
 
+  cleanup.dismiss();
+  return true;
+}
+
+bool WindowsFirewall::enablePeerDns(const QStringList& servers,
+                                    const QString& pubkey) {
+  if (servers.isEmpty()) {
+    return true;
+  }
+
+  // Start the firewall transaction
+  auto result = FwpmTransactionBegin(m_sessionHandle, NULL);
+  if (result != ERROR_SUCCESS) {
+    disableKillSwitch();
+    return false;
+  }
+  auto cleanup = qScopeGuard([&] {
+    FwpmTransactionAbort0(m_sessionHandle);
+    disableKillSwitch();
+  });
+
+  for (const QString& server : servers) {
+    if (!allowTrafficTo(QHostAddress(server), 53, HIGH_WEIGHT,
+                        "Allow DNS-Server", pubkey)) {
+      return false;
+    }
+  }
+
+  result = FwpmTransactionCommit0(m_sessionHandle);
+  if (result != ERROR_SUCCESS) {
+    logger.error() << "FwpmTransactionCommit0 failed:"
+                   << QString::number(result, 16);
+    return false;
+  }
   cleanup.dismiss();
   return true;
 }
@@ -824,7 +843,7 @@ bool WindowsFirewall::blockTrafficTo(const IPAddress& addr, uint8_t weight,
   return true;
 }
 
-bool WindowsFirewall::blockTrafficTo(const QList<IPAddress>& rangeList,
+bool WindowsFirewall::blockTrafficTo(const QSet<IPAddress>& rangeList,
                                      uint8_t weight, const QString& title,
                                      const QString& peer) {
   for (auto range : rangeList) {

@@ -5,8 +5,13 @@
 #include "wireguardpeer.h"
 
 #include <QtEndian>
-#include <netinet/in.h>
-#include <sys/socket.h>
+
+#ifdef Q_OS_WIN
+# include <ws2tcpip.h>
+#else
+# include <netinet/in.h>
+# include <sys/socket.h>
+#endif
 
 #include "leakdetector.h"
 

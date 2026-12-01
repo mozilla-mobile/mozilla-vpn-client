@@ -33,13 +33,15 @@ class WireguardUtilsWindows final : public WireguardUtils {
   bool addInterface(const InterfaceConfig& config) override;
   bool deleteInterface() override;
 
-  bool updatePeer(const InterfaceConfig& config) override;
-  bool deletePeer(const InterfaceConfig& config) override;
+  bool updatePeer(const WireguardPeer* config) override;
+  bool deletePeer(const WireguardPeer* config) override;
   QList<PeerStatus> getPeerStatus() override;
 
   bool updateRoutePrefix(const IPAddress& prefix) override;
   bool deleteRoutePrefix(const IPAddress& prefix) override;
   bool excludeLocalNetworks(const QList<IPAddress>& addresses) override;
+
+  bool isRouteReachable(const QHostAddress& address) override;
 
  private:
   WireguardUtilsWindows(QObject* parent, WindowsFirewall* fw,

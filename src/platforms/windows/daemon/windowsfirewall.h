@@ -16,6 +16,7 @@
 #include <QByteArray>
 #include <QHostAddress>
 #include <QObject>
+#include <QSet>
 #include <QString>
 
 #include "interfaceconfig.h"
@@ -25,6 +26,7 @@ extern "C" const GUID ST_FW_WINFW_BASELINE_SUBLAYER_KEY;
 extern "C" const GUID ST_FW_WINFW_DNS_SUBLAYER_KEY;
 
 class IpAdressRange;
+class WireguardPeer;
 struct FWP_VALUE0_;
 struct FWP_CONDITION_VALUE0_;
 
@@ -44,7 +46,8 @@ class WindowsFirewall final : public QObject {
 
   bool enableInterface(int vpnAdapterIndex);
   bool enableLanBypass(const QList<IPAddress>& ranges);
-  bool enablePeerTraffic(const InterfaceConfig& config);
+  bool enablePeerTraffic(const WireguardPeer* config);
+  bool enablePeerDns(const QStringList& servers, const QString& pubkey);
   bool disablePeerTraffic(const QString& pubkey);
   bool disableKillSwitch();
 
@@ -57,7 +60,7 @@ class WindowsFirewall final : public QObject {
 
   bool allowTrafficForAppOnAll(const QString& exePath, int weight,
                                const QString& title);
-  bool blockTrafficTo(const QList<IPAddress>& range, uint8_t weight,
+  bool blockTrafficTo(const QSet<IPAddress>& range, uint8_t weight,
                       const QString& title, const QString& peer = QString());
   bool blockTrafficTo(const IPAddress& addr, uint8_t weight,
                       const QString& title, const QString& peer = QString());
