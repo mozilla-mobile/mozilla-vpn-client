@@ -448,6 +448,9 @@ aboutUs:
   releaseVersion:
     value: Release version
     comment: "Refers to the installed version. For example: 'Release Version: 1.23'"
+  fossBadge:
+    value: FOSS
+    comment: Abbreviation for "Free and Open Source Software". Used to indicate Android builds that do not require Google Play Services.
 
 AndroidNotifications:
   GeneralNotifications:
