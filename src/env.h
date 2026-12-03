@@ -27,6 +27,7 @@ class Env final : public QObject {
   Q_PROPERTY(QString architecture READ architecture CONSTANT)
   Q_PROPERTY(QString platform READ platform CONSTANT)
   Q_PROPERTY(bool isFlatpak READ isFlatpak CONSTANT)
+  Q_PROPERTY(bool isAndroidFossBuild READ isAndroidFossBuild CONSTANT)
 
 #ifdef UNIT_TEST
   Q_PROPERTY(
@@ -64,6 +65,15 @@ class Env final : public QObject {
     return false;
 #endif
   }
+
+  static bool isAndroidFossBuild() {
+#ifdef MZ_ANDROID_FOSS_BUILD
+    return true;
+#else
+    return false;
+#endif
+  }
+
   static QString devVersion();
   static QString graphicsApi();
 

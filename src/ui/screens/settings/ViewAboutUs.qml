@@ -78,8 +78,19 @@ MZViewBase {
                     spacing: parent.marginOffset
 
                     MZTextBlock {
+                        function versionName() {
+                          const fossAddendum = (MZEnv.isAndroidFossBuild ? MZI18n.AboutUsFossBadge : "")
+                          if (MZEnv.buildNumber === "" && fossAddendum === "") {
+                            return MZEnv.versionString
+                          } else if (MZEnv.buildNumber !== "" && fossAddendum !== "") {
+                            return (MZEnv.versionString + " (" + MZEnv.buildNumber + ", " + fossAddendum + ")")
+                          } else {
+                            return (MZEnv.versionString + " (" + MZEnv.buildNumber + fossAddendum + ")")
+                          }
+                        }
+
                         id: releaseVersion
-                        text: MZEnv.buildNumber === "" ? MZEnv.versionString : (MZEnv.versionString + " (" + MZEnv.buildNumber + ")")
+                        text: versionName()
                         width: undefined
                         Layout.alignment: Qt.AlignVCenter
                     }
