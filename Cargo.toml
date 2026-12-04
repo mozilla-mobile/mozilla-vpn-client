@@ -3,6 +3,7 @@ members = [
     "3rdparty/boringtun/boringtun",
     "signature",
     "obfuscators",
+    "tools/mlkem",
 ]
 resolver = "2"
 

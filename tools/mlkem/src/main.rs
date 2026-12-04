@@ -1,0 +1,227 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+pub use crate::wgtunnel::*;
+
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, ToSocketAddrs, UdpSocket};
+use std::str::FromStr;
+use std::process::ExitCode;
+
+use base64::Engine;
+use clap::{Parser};
+use regex::Regex;
+
+mod wgtunnel;
+
+#[derive(Clone)]
+enum WgEndpoint {
+    V4(SocketAddrV4),
+    V6(SocketAddrV6),
+    Hostname(String, u16),
+}
+
+#[derive(Parser)]
+#[command(
+    name = "wg-mlkem-negotiate",
+    about = "Perform Wireguard/ML-KEM negotiation",
+    version
+)]
+struct Cli {
+    /// Output format
+    #[arg(short, long, default_value = "json")]
+    format: String,
+    /// Wireguard private key
+    #[arg(long, value_parser = parse_wg_key)]
+    key: Option<[u8; 32]>,
+    /// Server public key
+    #[arg(long, value_parser = parse_wg_key)]
+    pubkey: Option<[u8; 32]>,
+    /// Wireguard server address
+    #[arg(short, long, value_parser = parse_wg_endpoint)]
+    endpoint: Option<WgEndpoint>,
+    /// Internal gateway address
+    #[arg(short, long, default_value_t = IpAddr::V4(Ipv4Addr::new(10, 64, 0, 1)))]
+    gateway: IpAddr,
+    /// Internal source address
+    #[arg(short, long)]
+    source: Option<IpAddr>,
+    /// PCQ ML-KEM port.
+    #[arg(short, long, value_parser = parse_nonzero_port, default_value_t = 1337u16)]
+    port: u16,
+}
+
+fn parse_nonzero_port(s: &str) -> Result<u16, String> {
+    let port: u16 = s.parse().map_err(|_| format!("invalid port '{s}'"))?;
+    if port == 0 {
+        return Err("port cannot be 0".into());
+    }
+    Ok(port)
+}
+
+fn parse_wg_key(s: &str) -> Result<[u8; 32], String> {
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(s)
+        .map_err(|e| format!("invalid base64 key: {e}"))?;
+    decoded
+        .try_into()
+        .map_err(|v: Vec<u8>| format!("WireGuard key must be 32 bytes, got {}", v.len()))
+}
+
+fn parse_wg_endpoint(s: &str)-> Result<WgEndpoint, String> {
+    if let Ok(addr) = SocketAddr::from_str(s) {
+        return match addr {
+            SocketAddr::V4(x) => Ok(WgEndpoint::V4(x)),
+            SocketAddr::V6(x) => Ok(WgEndpoint::V6(x)),
+        };
+    }
+
+    match s.rfind(":") {
+        None => Err(format!("hostname must specify a port")),
+        Some(idx) => {
+            let port = parse_nonzero_port(&s[idx+1..])?;
+            Ok(WgEndpoint::Hostname(s[0..idx].to_string(), port))
+        },
+    }
+}
+
+enum WgConfSection {
+    Interface,
+    Peer,
+}
+
+impl Cli {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.key.is_none() {
+            Err("Wireguard private key has not been set".to_string())
+        } else if self.pubkey.is_none() {
+            Err("Server public key has not been set".to_string())
+        } else if self.endpoint.is_none() {
+            Err("Server endpoint has not been set".to_string())
+        } else if self.source.is_none() {
+            Err("Internal source address has not been set".to_string())
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn parse_wg_config<T: io::BufRead>(&mut self, input: T) -> io::Result<()> {
+        let re_section = Regex::new(r"\A\x5B([[:alpha:]]+)\x5D").unwrap();
+        let re_value = Regex::new(r"\A([[:alpha:]]+)\s*=\s*(.*)").unwrap();
+
+        let mut section: Option<WgConfSection> = None;
+        for line in input.lines() {
+            let line = line?;
+
+            // Look for a change of section.
+            if let Some(c) = re_section.captures(line.as_str()) {
+                section = match c.get(1).map(|x| x.as_str()) {
+                    Some("Interface") => Some(WgConfSection::Interface),
+                    Some("Peer") => Some(WgConfSection::Peer),
+                    Some(_) => None,
+                    None => None,
+                };
+            }
+
+            // Parse Key = Value pairs.
+            let (key, value) = match re_value.captures(line.as_str()) {
+                Some(c) => (c.get(1).unwrap().as_str(), c.get(2).unwrap().as_str()),
+                None => continue,
+            };
+
+            let result = match section {
+                Some(WgConfSection::Interface) => self.parse_wg_interface(key, value),
+                Some(WgConfSection::Peer) => self.parse_wg_peer(key, value),
+                None => Ok(())
+            };
+            if let Err(msg) = result {
+                eprintln!("{msg}");
+            }
+        }
+
+        Ok(())
+    }
+
+    fn parse_wg_interface(&mut self, key: &str, value: &str) -> Result<(), String> {
+        if key == "PrivateKey" {
+            self.key = Some(parse_wg_key(value)?);
+        }
+        Ok(())
+    }
+
+    fn parse_wg_peer(&mut self, key: &str, value: &str) -> Result<(), String> {
+        if key == "PublicKey" {
+            self.pubkey = Some(parse_wg_key(value)?);
+        } else if key == "Endpoint" {
+            self.endpoint = Some(parse_wg_endpoint(value)?);
+        }
+        Ok(())
+    }
+
+    // TODO: There's actually a reasonable argument to use UDP-over-TCP for this
+    // since we're going to need to implement a rudimentary TCP layer inside the
+    // tunnel anyways.
+    //
+    // If we used UDP-over-TCP, then we can rely on the host TCP stack to handle
+    // the flow control and retries and the inner TCP layer can be really simple.
+    fn open_wg_socket(&self) -> io::Result<UdpSocket> {
+        match self.endpoint.as_ref().unwrap() {
+            WgEndpoint::V4(addr) => {
+                let sock = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0))?;
+                sock.connect(addr)?;
+                Ok(sock)
+            },
+            WgEndpoint::V6(addr) => {
+                let sock = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0))?;
+                sock.connect(addr)?;
+                Ok(sock)
+            },
+            WgEndpoint::Hostname(host, port) => {
+                let dest = format!("{host}:{port}");
+                for addr in dest.as_str().to_socket_addrs()? {
+                    let sock = match addr {
+                        SocketAddr::V4(_) => UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?,
+                        SocketAddr::V6(_) => UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0))?,
+                    };
+                    if sock.connect(addr).is_ok() {
+                        return Ok(sock);
+                    }
+                }
+                Err(io::Error::other("Unable to resolve hostname"))
+            },
+        }
+    }
+
+    pub fn run(&self) -> io::Result<()> {
+        // Ensure that we have enough configuration to continue
+        if let Err(e) = self.validate() {
+            eprintln!("invalid configuration: {e}");
+            return Err(io::Error::new(io::ErrorKind::Other, e));
+        }
+
+        // Open a wireguard connection to the server.
+        let sock = self.open_wg_socket()?;
+        let mut tunnel = WgTunnel::new(sock, self.key.unwrap(), self.pubkey.unwrap());
+        tunnel.handshake()?;
+
+        Ok(())
+    }
+}
+
+fn main() -> ExitCode {
+    let mut cli = Cli::parse();
+
+    // Parse an optional wireguard config from stdin.
+    if let Err(e) = cli.parse_wg_config(io::BufReader::new(io::stdin())) {
+        eprintln!("error: failed to start obfuscator: {e}");
+        return ExitCode::FAILURE;
+    }
+
+    if let Err(e) = cli.run() {
+        eprintln!("{e}");
+        return ExitCode::FAILURE;
+    }
+
+    ExitCode::SUCCESS
+}

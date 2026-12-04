@@ -1,0 +1,14 @@
+[package]
+name = "wg-mlkem-negotiate"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "wg-mlkem-negotiate"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+regex = "1.13"
+boringtun = { path = "../../3rdparty/boringtun/boringtun" }
+clap = { version = "=4.5.20", features = ["derive"] }
