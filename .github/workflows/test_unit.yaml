@@ -104,7 +104,7 @@ jobs:
 
   windows-unit-tests:
     name: Run Unit tests on Windows
-    runs-on: windows-latest
+    runs-on: windows-2022
     defaults:
       run:
         shell: bash -el {0}
