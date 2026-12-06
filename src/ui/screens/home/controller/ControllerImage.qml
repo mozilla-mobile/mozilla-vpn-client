@@ -28,7 +28,7 @@ Rectangle {
             }
             PropertyChanges {
                 target: insetCircle
-                color: (MZTheme.colors.cardBorder !== MZTheme.colors.transparent && !MZTheme.isThemeDark()) ? MZTheme.colors.green50 : MZTheme.colors.successAlert.defaultColor
+                color: MZTheme.colors.shieldConnectedBackground
             }
             PropertyChanges {
                 target: insetIcon
@@ -45,7 +45,7 @@ Rectangle {
             }
             PropertyChanges {
                 target: insetCircle
-                color: (MZTheme.colors.cardBorder !== MZTheme.colors.transparent && !MZTheme.isThemeDark()) ? MZTheme.colors.green50 : MZTheme.colors.successAlert.defaultColor
+                color: MZTheme.colors.shieldConnectedBackground
             }
             PropertyChanges {
                 target: insetIcon
@@ -63,7 +63,7 @@ Rectangle {
             }
             PropertyChanges {
                 target: insetCircle
-                color: (MZTheme.colors.cardBorder !== MZTheme.colors.transparent && !MZTheme.isThemeDark()) ? MZTheme.colors.green50 : MZTheme.colors.successAlert.defaultColor
+                color: MZTheme.colors.shieldConnectedBackground
             }
             PropertyChanges {
                 target: insetIcon
@@ -101,7 +101,7 @@ Rectangle {
             }
             PropertyChanges {
                 target: insetCircle
-                color: (MZTheme.colors.cardBorder !== MZTheme.colors.transparent && !MZTheme.isThemeDark()) ? MZTheme.colors.green50 : MZTheme.colors.successAlert.defaultColor
+                color: MZTheme.colors.shieldConnectedBackground
             }
             PropertyChanges {
                 target: switchingIcon
@@ -121,7 +121,7 @@ Rectangle {
             }
             PropertyChanges {
                 target: insetCircle
-                color: (MZTheme.colors.cardBorder !== MZTheme.colors.transparent && !MZTheme.isThemeDark()) ? MZTheme.colors.green50 : MZTheme.colors.successAlert.defaultColor
+                color: MZTheme.colors.shieldConnectedBackground
             }
             PropertyChanges {
                 target: insetIcon
@@ -196,7 +196,7 @@ Rectangle {
             }
             PropertyChanges {
                 target: insetCircle
-                color: (MZTheme.colors.cardBorder !== MZTheme.colors.transparent && !MZTheme.isThemeDark()) ? MZTheme.colors.green50 : MZTheme.colors.successAlert.defaultColor
+                color: MZTheme.colors.shieldConnectedBackground
             }
             PropertyChanges {
                 target: insetIcon
@@ -403,7 +403,7 @@ Rectangle {
             id: insetIconBlackEffect
             anchors.fill: insetIcon
             colorization: 1.0
-            colorizationColor: "#000000"
+            colorizationColor: !MZTheme.isThemeDark() ? MZTheme.colors.fontColor : MZTheme.colors.bgColor
             opacity: insetIcon.opacity
             source: insetIcon
             visible: MZTheme.colors.cardBorder !== MZTheme.colors.transparent
@@ -453,11 +453,7 @@ Rectangle {
                 break;
 
             case(VPNConnectionHealth.Stable):
-                insetCircle.color = Qt.binding(function() {
-                    return (MZTheme.colors.cardBorder !== MZTheme.colors.transparent && !MZTheme.isThemeDark())
-                        ? MZTheme.colors.green50
-                        : MZTheme.colors.successAlert.defaultColor;
-                });
+                insetCircle.color = MZTheme.colors.shieldConnectedBackground;
                 insetIcon.source = MZAssetLookup.getImageSource("ShieldOn");
                 break;
 

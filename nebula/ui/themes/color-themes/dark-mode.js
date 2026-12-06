@@ -148,3 +148,5 @@ color.onBoardingGradient = {
   middle: color.mediumOnboardingPurple,
   end: color.darkerOnboardingPurple,
 };
+
+color.shieldConnectedBackground = color.green80;

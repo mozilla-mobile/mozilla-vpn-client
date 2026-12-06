@@ -534,7 +534,7 @@ Item {
         id: animatedRingsDarkEffect
         anchors.fill: animatedRings
         colorization: 1.0
-        colorizationColor: "#000000"
+        colorizationColor: MZTheme.colors.fontColor
         opacity: animatedRings.opacity
         source: animatedRings
         visible: animatedRings.visible
@@ -606,7 +606,7 @@ Item {
             id: ipInfoToggleIconBlackEffect
             anchors.fill: ipInfoToggleIcon
             colorization: 1.0
-            colorizationColor: "#000000"
+            colorizationColor: MZTheme.colors.fontColor
             opacity: ipInfoToggleIcon.opacity
             source: ipInfoToggleIcon
             visible: MZTheme.colors.cardBorder !== MZTheme.colors.transparent && !MZTheme.isThemeDark()
