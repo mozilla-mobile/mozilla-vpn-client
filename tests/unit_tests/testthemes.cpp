@@ -48,25 +48,22 @@ void TestThemes::loadTheme() {
 }
 
 void TestThemes::isThemeDark() {
-  SettingsHolder::instance()->setUsingSystemTheme(false);
-
-  QQmlApplicationEngine engine;
-  QmlEngineHolder qml(&engine);
-
   Theme* t = Theme::instance();
-  t->initialize(qml.engine());
+  QString previousTheme = t->m_currentTheme;
 
-  t->setCurrentTheme("main");
+  t->m_currentTheme = "main";
   QVERIFY(!t->isThemeDark());
 
-  t->setCurrentTheme("high-contrast-light");
+  t->m_currentTheme = "high-contrast-light";
   QVERIFY(!t->isThemeDark());
 
-  t->setCurrentTheme("dark-mode");
+  t->m_currentTheme = "dark-mode";
   QVERIFY(t->isThemeDark());
 
-  t->setCurrentTheme("high-contrast-dark");
+  t->m_currentTheme = "high-contrast-dark";
   QVERIFY(t->isThemeDark());
+
+  t->m_currentTheme = previousTheme;
 }
 
 void TestThemes::model() {

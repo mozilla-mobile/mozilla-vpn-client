@@ -86,6 +86,10 @@ class Theme final : public QAbstractListModel {
   // Returns an Icon matching the current colorscheme
   QImage getTitleBarIcon();
 
+#ifdef UNIT_TEST
+  friend class TestThemes;
+#endif
+
  private:
   void parseTheme(QJSEngine* engine, const QString& themeFilename);
   bool loadTheme(const QString& themeName);
