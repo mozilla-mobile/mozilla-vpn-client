@@ -48,7 +48,13 @@ void TestThemes::loadTheme() {
 }
 
 void TestThemes::isThemeDark() {
+  SettingsHolder::instance()->setUsingSystemTheme(false);
+
+  QQmlApplicationEngine engine;
+  QmlEngineHolder qml(&engine);
+
   Theme* t = Theme::instance();
+  t->initialize(qml.engine());
 
   t->setCurrentTheme("main");
   QVERIFY(!t->isThemeDark());
