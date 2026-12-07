@@ -7,29 +7,31 @@
 
 # This is necessary in order to have sentry-cli
 # install locally into the current directory
-export INSTALL_DIR=$PWD
+# export INSTALL_DIR=$PWD
 
-if [[ $(command -v sentry-cli) == "" ]]; then
-    curl -sL https://sentry.io/get-cli/ | bash
+if [[ $(command -v sentry) == "" ]]; then
+    curl https://cli.sentry.dev/install -fsS | bash
 fi
 
-sentry-cli login --auth-token $SENTRY_UPLOAD_KEY
+SENTRY_AUTH_TOKEN=$SENTRY_UPLOAD_KEY
+SENTRY_FORCE_ENV_TOKEN=1
+
+sentry auth login
 
 echo "Extracting the Symbols..."
 dsymutil ${$CI_ARCHIVE_PATH}/Products/Applications/Mozilla\ VPN.app/Contents/MacOS/Mozilla\ VPN  -o MozillaVPN.dSYMs
 
 echo "Checking & genrating a symbols bundle"
 ls MozillaVPN.dSYMs/Contents/Resources/DWARF/
-sentry-cli difutil check MozillaVPN.dSYMs/Contents/Resources/DWARF/*
-sentry-cli difutil bundle-sources MozillaVPN.dSYMs/Contents/Resources/DWARF/*
+sentry debug-files check MozillaVPN.dSYMs/Contents/Resources/DWARF/*
+sentry debug-files bundle-sources MozillaVPN.dSYMs/Contents/Resources/DWARF/*
 
-sentry-cli --auth-token $SENTRY_UPLOAD_KEY \
-    upload-dif --org mozilla \
+sentry debug-files upload --org mozilla \
     --include-sources . \
     --project vpn-client \
     $CI_ARCHIVE_PATH
 
-sentry-cli debug-files upload \
+sentry debug-files upload \
   --include-sources \
   --org mozilla \
   --project vpn-client \

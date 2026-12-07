@@ -18,11 +18,12 @@ jobs:
             persist-credentials: false
         - name: Finalize sentry-cli release
           env:
-            SENTRY_KEY: ${{ secrets.SENTRY_KEY }}
+            SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_KEY }}
           run: | 
             TAG=${GITHUB_REF_NAME}
+            SENTRY_FORCE_ENV_TOKEN=1
             VERSION=${TAG:1}
             npm install -g @sentry/cli
-            sentry-cli login --auth-token $SENTRY_KEY            
-            sentry-cli releases --org mozilla -p vpn-client finalize $VERSION
+            sentry auth login
+            sentry release --org mozilla -p vpn-client finalize $VERSION
 
