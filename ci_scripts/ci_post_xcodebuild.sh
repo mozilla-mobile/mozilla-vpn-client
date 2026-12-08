@@ -13,21 +13,21 @@ export SENTRY_FORCE_ENV_TOKEN=1
 
 # No need to call `sentry auth`, as the environment variable is set.
 
-echo "Extracting the Symbols..."
-dsymutil ${CI_ARCHIVE_PATH}/Products/Applications/Mozilla\ VPN.app/Contents/MacOS/Mozilla\ VPN  -o MozillaVPN.dSYMs
+# echo "Extracting the Symbols..."
+# dsymutil ${CI_ARCHIVE_PATH}/Products/Applications/Mozilla\ VPN.app/Contents/MacOS/Mozilla\ VPN  -o MozillaVPN.dSYMs
 
 echo "Checking & genrating a symbols bundle"
-ls MozillaVPN.dSYMs/Contents/Resources/DWARF/
-sentry debug-files check MozillaVPN.dSYMs/Contents/Resources/DWARF/*
-sentry debug-files bundle-sources MozillaVPN.dSYMs/Contents/Resources/DWARF/*
+# ls MozillaVPN.dSYMs/Contents/Resources/DWARF/
+# sentry debug-files check MozillaVPN.dSYMs/Contents/Resources/DWARF/*
+# sentry debug-files bundle-sources MozillaVPN.dSYMs/Contents/Resources/DWARF/*
 
 sentry debug-files upload --org mozilla \
     --include-sources . \
     --project vpn-client \
     $CI_ARCHIVE_PATH
 
-sentry debug-files upload \
-  --include-sources \
-  --org mozilla \
-  --project vpn-client \
-  MozillaVPN.dSYMs
+# sentry debug-files upload \
+#   --include-sources \
+#   --org mozilla \
+#   --project vpn-client \
+#   MozillaVPN.dSYMs
