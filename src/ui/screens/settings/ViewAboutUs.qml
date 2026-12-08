@@ -79,7 +79,7 @@ MZViewBase {
 
                     MZTextBlock {
                         function versionName() {
-                          const fossAddendum = (MZEnv.isAndroidFossBuild ? MZI18n.AboutUsFossBadge : "")
+                          const fossAddendum = (MZEnv.isAndroidFossBuild ? "foss" : "")
                           if (MZEnv.buildNumber === "" && fossAddendum === "") {
                             return MZEnv.versionString
                           } else if (MZEnv.buildNumber !== "" && fossAddendum !== "") {
