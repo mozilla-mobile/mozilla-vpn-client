@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 pub use crate::wgtunnel::*;
+pub use crate::wgtcp::*;
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, ToSocketAddrs, UdpSocket};
@@ -14,6 +15,7 @@ use clap::{Parser};
 use regex::Regex;
 
 mod wgtunnel;
+mod wgtcp;
 
 #[derive(Clone)]
 enum WgEndpoint {
@@ -22,10 +24,16 @@ enum WgEndpoint {
     Hostname(String, u16),
 }
 
+#[derive(Clone)]
+struct WgAddress {
+    pub addr: IpAddr,
+    pub prefix: u8,
+}
+
 #[derive(Parser)]
 #[command(
-    name = "wg-mlkem-negotiate",
-    about = "Perform Wireguard/ML-KEM negotiation",
+    name = "wg-proxy",
+    about = "Wireguard TCP proxy",
     version
 )]
 struct Cli {
@@ -44,10 +52,10 @@ struct Cli {
     /// Internal gateway address
     #[arg(short, long, default_value_t = IpAddr::V4(Ipv4Addr::new(10, 64, 0, 1)))]
     gateway: IpAddr,
-    /// Internal source address
-    #[arg(short, long)]
-    source: Option<IpAddr>,
-    /// PCQ ML-KEM port.
+    /// Device addresses
+    #[arg(short, long, value_parser = parse_wg_address)]
+    address: Vec<WgAddress>,
+    /// Target TCP port.
     #[arg(short, long, value_parser = parse_nonzero_port, default_value_t = 1337u16)]
     port: u16,
 }
@@ -67,6 +75,26 @@ fn parse_wg_key(s: &str) -> Result<[u8; 32], String> {
     decoded
         .try_into()
         .map_err(|v: Vec<u8>| format!("WireGuard key must be 32 bytes, got {}", v.len()))
+}
+
+fn parse_wg_address(s: &str) -> Result<WgAddress, String> {
+    let mut plen = 255u8;
+    let s = match s.find("/") {
+        None => s,
+        Some(idx) => {
+            plen = u8::from_str(&s[idx+1..]).map_err(|e| e.to_string())?;
+            &s[0..idx]
+        },
+    };
+
+    let addr = IpAddr::from_str(s).map_err(|e| e.to_string())?;
+    Ok(WgAddress{
+        addr: addr,
+        prefix: match addr {
+            IpAddr::V4(_) => if plen < 32 { plen } else { 32 }
+            IpAddr::V6(_) => if plen < 128 { plen } else { 128 }
+        }
+    })
 }
 
 fn parse_wg_endpoint(s: &str)-> Result<WgEndpoint, String> {
@@ -99,8 +127,8 @@ impl Cli {
             Err("Server public key has not been set".to_string())
         } else if self.endpoint.is_none() {
             Err("Server endpoint has not been set".to_string())
-        } else if self.source.is_none() {
-            Err("Internal source address has not been set".to_string())
+        } else if self.address.is_empty() {
+            Err("Wireguard devce address has not been set".to_string())
         } else {
             Ok(())
         }
@@ -147,6 +175,11 @@ impl Cli {
         if key == "PrivateKey" {
             self.key = Some(parse_wg_key(value)?);
         }
+        if key == "Address" {
+            for item in value.split(",") {
+                self.address.push(parse_wg_address(item.trim())?);
+            }
+        }
         Ok(())
     }
 
@@ -168,11 +201,13 @@ impl Cli {
     fn open_wg_socket(&self) -> io::Result<UdpSocket> {
         match self.endpoint.as_ref().unwrap() {
             WgEndpoint::V4(addr) => {
+                eprintln!("Opening IPv4 socket to: {}", addr);
                 let sock = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0))?;
                 sock.connect(addr)?;
                 Ok(sock)
             },
             WgEndpoint::V6(addr) => {
+                eprintln!("Opening IPv6 socket to: {}", addr);
                 let sock = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0))?;
                 sock.connect(addr)?;
                 Ok(sock)
@@ -185,6 +220,7 @@ impl Cli {
                         SocketAddr::V6(_) => UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0))?,
                     };
                     if sock.connect(addr).is_ok() {
+                        eprintln!("Opening IPv4 socket to: {}", addr);
                         return Ok(sock);
                     }
                 }
@@ -201,9 +237,23 @@ impl Cli {
         }
 
         // Open a wireguard connection to the server.
+        let config = WgTunnelConfig{
+            private_key: self.key.unwrap(),
+            public_key: self.pubkey.unwrap(),
+        };
         let sock = self.open_wg_socket()?;
-        let mut tunnel = WgTunnel::new(sock, self.key.unwrap(), self.pubkey.unwrap());
+        let mut tunnel = WgTunnel::new(sock, &config);
         tunnel.handshake()?;
+
+        let src = self.address.iter().map(|x| x.addr).collect();
+        let mut tcp = WgTcpStream::new(&src, &SocketAddr::new(self.gateway, self.port))?;
+
+        for pkt in tcp.packets() {
+            let encoded = base64::engine::general_purpose::STANDARD.encode(pkt.as_slice());
+            eprintln!("Sending packet {}", encoded);
+        
+            tunnel.send(pkt.as_slice())?;
+        }
 
         Ok(())
     }
