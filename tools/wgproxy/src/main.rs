@@ -229,7 +229,8 @@ impl Cli {
         }
     }
 
-    pub fn run(&self) -> io::Result<()> {
+    #[tokio::main(flavor = "current_thread")]
+    pub async fn run(&self) -> io::Result<()> {
         // Ensure that we have enough configuration to continue
         if let Err(e) = self.validate() {
             eprintln!("invalid configuration: {e}");
@@ -242,11 +243,12 @@ impl Cli {
             public_key: self.pubkey.unwrap(),
         };
         let sock = self.open_wg_socket()?;
-        let mut tunnel = WgTunnel::new(sock, &config);
-        tunnel.handshake()?;
+        let mut tunnel = WgTunnel::new(sock, &config)?;
+        tunnel.handshake().await?;
 
         let src = self.address.iter().map(|x| x.addr).collect();
-        let mut tcp = WgTcpStream::new(&src, &SocketAddr::new(self.gateway, self.port))?;
+        let dst = SocketAddr::new(self.gateway, self.port);
+        let mut tcp = WgTcpStream::new(&src, &dst, tunnel.channel())?;
 
         for pkt in tcp.packets() {
             let encoded = base64::engine::general_purpose::STANDARD.encode(pkt.as_slice());

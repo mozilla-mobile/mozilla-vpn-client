@@ -3,13 +3,14 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 use std::io;
+use std::ffi::c_int;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::collections::VecDeque;
 
 use byteorder::{ByteOrder, NetworkEndian};
+use libc;
 use rand::prelude::*;
-
-const TCP_PROTO: u8 = 6u8;
+use tokio::sync::mpsc;
 
 const TCP_F_CWR: u8 = 1u8 << 7;
 const TCP_F_ECE: u8 = 1u8 << 6;
@@ -55,6 +56,11 @@ pub struct WgTcpStream {
     rxbuf: VecDeque<u8>,
     rxstate: u8,
     rxseq: u32,
+
+    // packet send/receive channels.
+    txchannel: mpsc::Sender<Vec<u8>>,
+    rxchannel: mpsc::Receiver<Vec<u8>>,
+    extchannel: mpsc::Sender<Vec<u8>>,
 }
 
 pub struct WgTcpPacketIter<'a> {
@@ -111,7 +117,7 @@ impl WgTcpPacket {
 }
 
 impl WgTcpStream {
-    pub fn new(src: &Vec<IpAddr>, dst: &SocketAddr) -> io::Result<Self> {
+    pub fn new(src: &Vec<IpAddr>, dst: &SocketAddr, channel: &mpsc::Sender<Vec<u8>>) -> io::Result<Self> {
         // Select an appropriate source address
         let src = match dst {
             SocketAddr::V4(_) => src.iter().find(|x| matches!(x, IpAddr::V4(_))),
@@ -121,6 +127,7 @@ impl WgTcpStream {
             return Err(io::Error::new(io::ErrorKind::AddrNotAvailable, "no suitable source address"));
         }
 
+        let (ext, rx) = mpsc::channel(32);
         Ok(Self {
             local_addr: src.unwrap().clone(),
             local_port: (rand::rng().next_u32() as u16 % 16384u16) + 49152u16,
@@ -134,6 +141,9 @@ impl WgTcpStream {
             rxbuf: VecDeque::with_capacity(TCP_MAX_BUFSIZE),
             rxstate: 0,
             rxseq: 0,
+            txchannel: channel.clone(),
+            rxchannel: rx,
+            extchannel: ext,
         })
     }
 
@@ -166,7 +176,7 @@ impl WgTcpStream {
         let hdrlen = (segment[12] >> 4) as usize;
 
         // Validate the checksum.
-        let chksum = phdr_chksum(&self.remote_addr, &self.local_addr, segment.len(), TCP_PROTO);
+        let chksum = phdr_chksum(&self.remote_addr, &self.local_addr, segment.len(), libc::IPPROTO_TCP as u8);
         if inet_chksum(segment, chksum) != 0u16 {
             // TCP checksum is invalid.
             return;
@@ -239,18 +249,31 @@ impl WgTcpStream {
             return;
         }
 
-        let proto = packet[9];
-        if proto == TCP_PROTO {
+        let proto = packet[9] as c_int;
+        if proto == libc::IPPROTO_TCP {
             self.recv_tcp(&packet[ihl..]);
         }
     }
 
     fn recv_proto_v6(&mut self, proto: u8, payload: &[u8]) {
-        if proto == TCP_PROTO {
-            self.recv_tcp(payload);
+        match proto as c_int {
+            libc::IPPROTO_TCP => return self.recv_tcp(payload),
+            libc::IPPROTO_HOPOPTS => {},
+            libc::IPPROTO_ROUTING => {},
+            libc::IPPROTO_FRAGMENT => return, // defrag not supported.
+            libc::IPPROTO_AH => {},
+            libc::IPPROTO_ESP => {},
+            libc::IPPROTO_DSTOPTS => {},
+            libc::IPPROTO_MH => {},
+            _ => return,
         }
 
-        // TODO: Skip IPv6 extension headers.
+        // Parse and skip an IPv6 extension header.
+        let extlen = if payload.len() >= 8 { payload[1] as usize } else { 0 } * 8 + 8;
+        if payload.len() < extlen {
+            return;
+        }
+        return self.recv_proto_v6(payload[0], &payload[extlen..]);
     }
 
     fn recv_ipv6(&mut self, packet: &[u8]) {
@@ -308,7 +331,7 @@ impl WgTcpStream {
         NetworkEndian::write_u16(&mut ipv4hdr[4..6], IDENT);
         NetworkEndian::write_u16(&mut ipv4hdr[6..8], FRAG);
         ipv4hdr[8] = IP_DEFAULT_TTL;
-        ipv4hdr[9] = proto;
+        ipv4hdr[9] = proto as u8;
         ipv4hdr[10] = 0;
         ipv4hdr[11] = 0;
         match self.local_addr {
@@ -328,7 +351,7 @@ impl WgTcpStream {
         let mut ipv6hdr = [0u8; IPV6_MIN_HEADER];
         ipv6hdr[0] = IPV6_VERSION << 4;
         NetworkEndian::write_u16(&mut ipv6hdr[4..6], length as u16);
-        ipv6hdr[6] = proto;
+        ipv6hdr[6] = proto as u8;
         ipv6hdr[7] = IP_DEFAULT_TTL;
         match self.local_addr {
             IpAddr::V6(src) => ipv6hdr[8..24].copy_from_slice(&src.octets()),
@@ -362,13 +385,13 @@ impl WgTcpStream {
 
         // Compute the checksum.
         let tcplen = header.len() + payload.len();
-        let mut chksum = phdr_chksum(&self.local_addr, &self.remote_addr, tcplen, TCP_PROTO);
+        let mut chksum = phdr_chksum(&self.local_addr, &self.remote_addr, tcplen, libc::IPPROTO_TCP as u8);
         chksum = inet_chksum(&header, chksum);
         chksum = inet_chksum(payload.as_slice(), chksum);
         NetworkEndian::write_u16(&mut header[16..18], !chksum);
 
         WgTcpPacket{
-            ip: self.send_pkt(TCP_PROTO, tcplen),
+            ip: self.send_pkt(libc::IPPROTO_TCP as u8, tcplen),
             tcp: header,
             payload: payload,
         }

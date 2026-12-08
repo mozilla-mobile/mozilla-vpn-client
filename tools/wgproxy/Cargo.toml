@@ -10,7 +10,9 @@ path = "src/main.rs"
 [dependencies]
 base64 = "0.22"
 byteorder = "*"
+libc = "0.2"
 rand = "0.10"
 regex = "1.13"
 boringtun = { path = "../../3rdparty/boringtun/boringtun" }
 clap = { version = "=4.5.20", features = ["derive"] }
+tokio = { version = "1", features = ["time", "macros", "net", "sync", "rt"] }

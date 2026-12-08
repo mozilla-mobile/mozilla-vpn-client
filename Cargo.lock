@@ -1760,8 +1760,10 @@ dependencies = [
  "boringtun",
  "byteorder",
  "clap",
+ "libc",
  "rand 0.10.4",
  "regex",
+ "tokio",
 ]
 
 [[package]]
