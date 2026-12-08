@@ -24,6 +24,5 @@ jobs:
             TAG=${GITHUB_REF_NAME}
             VERSION=${TAG:1}
             npm install -g sentry
-            sentry auth login
             sentry release --org mozilla -p vpn-client finalize $VERSION
 
