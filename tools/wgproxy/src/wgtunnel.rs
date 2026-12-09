@@ -2,11 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+pub use crate::wgdispatch::*;
+use std::collections::HashSet;
 use std::io;
 use std::net;
 use std::time::Duration;
-
-use base64::Engine;
 
 use boringtun::noise::{Tunn, TunnResult};
 use rand::prelude::*;
@@ -15,6 +15,8 @@ use tokio::io::Interest;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{interval, sleep, Instant};
 use tokio::net::UdpSocket;
+
+use base64::Engine;
 
 pub const WG_TRANSACTION_TIMEOUT: Duration = Duration::from_secs(5);
 pub const WG_HANDSHAKE_MAX_SIZE: usize = 148;
@@ -26,30 +28,26 @@ pub struct WgTunnelConfig {
     pub public_key: [u8; 32],
 }
 
-pub struct WgSocketTuple {
-    pub local_addr: net::IpAddr,
-    pub local_port: u16,
-    pub remote_addr: net::IpAddr,
-    pub remote_port: u16,
-    pub proto: u8,
-}
-
 pub(self) struct WgTunnelWorker {
     sock: UdpSocket,
     tunn: Tunn,
     handshake: watch::Sender<Option<Instant>>,
+    setup: mpsc::Receiver<WgSocketTuple>,
     txqueue: mpsc::Receiver<Vec<u8>>,
+    sockets: HashSet<WgSocketTuple>,
 }
 
 pub struct WgTunnel {
     thread: tokio::task::JoinHandle<io::Result<()>>,
     handshake: watch::Receiver<Option<Instant>>,
-    tx: mpsc::Sender<Vec<u8>>,
+    setup: mpsc::Sender<WgSocketTuple>,
+    txqueue: mpsc::Sender<Vec<u8>>,
 }
 
 impl WgTunnel {
     pub fn new(sock: net::UdpSocket, config: &WgTunnelConfig) -> io::Result<Self> {
         let (txpkt, rxpkt) = mpsc::channel(32);
+        let (txsetup, rxsetup) = mpsc::channel(32);
         let (txhs, rxhs) = watch::channel(None);
         sock.set_nonblocking(true)?;
 
@@ -64,13 +62,16 @@ impl WgTunnel {
                 None,
             ),
             handshake: txhs,
+            setup: rxsetup,
             txqueue: rxpkt,
+            sockets: HashSet::new(),
         };
 
         Ok(Self {
             thread: tokio::spawn( async move { worker.run().await }),
             handshake: rxhs,
-            tx: txpkt,
+            setup: txsetup,
+            txqueue: txpkt,
         })
     }
 
@@ -91,31 +92,43 @@ impl WgTunnel {
     }
 
     pub fn send(&self, packet: &[u8])-> io::Result<()> {
-        self.tx.try_send(packet.to_vec()).map_err(|e| io::Error::other(e))
+        self.txqueue.try_send(packet.to_vec()).map_err(|e| io::Error::other(e))
     }
 
     pub fn channel(&self) -> &mpsc::Sender<Vec<u8>> {
-        &self.tx
+        &self.txqueue
+    }
+
+    pub fn add_socket(&self, tuple: &WgSocketTuple) -> io::Result<()> {
+        self.setup.try_send(tuple.clone()).map_err(|e| io::Error::other(e))
     }
 }
 
-impl WgTunnelWorker{
-    async fn wgprocess(&self, result: TunnResult<'_>) -> io::Result<()> {
+impl WgTunnelWorker {
+    fn pktprocess(&mut self, packet: &[u8]) -> io::Result<()> {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(packet);
+        if let Some(tuple) = WgSocketTuple::from_packet(packet) {
+            let result = self.sockets.get(&tuple)
+                .ok_or(io::Error::from(io::ErrorKind::NotFound))
+                .map(|x| x.recv(packet));
+
+            // Remove the socket if it is no longer connected.
+            match result {
+                Err(e) => if e.kind() == io::ErrorKind::NotConnected {
+                    self.sockets.remove(&tuple);
+                },
+                _ => (),
+            };
+        }
+
+        Ok(())
+    }
+
+    async fn wgprocess(&mut self, result: TunnResult<'_>) -> io::Result<()> {
         match result {
-            TunnResult::WriteToNetwork(x) => {
-                let encoded = base64::engine::general_purpose::STANDARD.encode(&x);
-                eprintln!("sending wireguard: {encoded}");
-                match self.sock.send(x).await {
-                    Ok(len) => {
-                        eprintln!("sent {len}");
-                        Ok(())
-                    },
-                    Err(e) => {
-                        eprintln!("err {e}");
-                        Err(e)
-                    }
-                }
-            }
+            TunnResult::WriteToNetwork(pkt) => { self.sock.send(pkt).await.map(|_| ()) },
+            TunnResult::WriteToTunnelV4(pkt, _) => { self.pktprocess(pkt) },
+            TunnResult::WriteToTunnelV6(pkt, _) => { self.pktprocess(pkt) },
             TunnResult::Err(e) => Err(io::Error::other(format!("{:#?}", e))),
             _ => Ok(()),
         }
@@ -176,6 +189,11 @@ impl WgTunnelWorker{
             tokio::select! {
                 Some(buf) = self.txqueue.recv() => {
                     self.txprocess(buf).await?
+                }
+                Some(tuple) = self.setup.recv() => {
+                    if tuple.channel.is_some() {
+                        self.sockets.insert(tuple);
+                    }
                 }
                 Ok(_) = self.sock.ready(Interest::READABLE) => {
                     self.rxprocess().await?

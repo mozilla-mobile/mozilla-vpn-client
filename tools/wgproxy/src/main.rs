@@ -14,6 +14,7 @@ use base64::Engine;
 use clap::{Parser};
 use regex::Regex;
 
+mod wgdispatch;
 mod wgtunnel;
 mod wgtcp;
 
@@ -249,13 +250,9 @@ impl Cli {
         let src = self.address.iter().map(|x| x.addr).collect();
         let dst = SocketAddr::new(self.gateway, self.port);
         let mut tcp = WgTcpStream::new(&src, &dst, tunnel.channel())?;
+        tunnel.add_socket(&tcp.tuple)?;
 
-        for pkt in tcp.packets() {
-            let encoded = base64::engine::general_purpose::STANDARD.encode(pkt.as_slice());
-            eprintln!("Sending packet {}", encoded);
-        
-            tunnel.send(pkt.as_slice())?;
-        }
+        tcp.connect().await?;
 
         Ok(())
     }

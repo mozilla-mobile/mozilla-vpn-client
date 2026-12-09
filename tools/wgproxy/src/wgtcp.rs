@@ -10,7 +10,12 @@ use std::collections::VecDeque;
 use byteorder::{ByteOrder, NetworkEndian};
 use libc;
 use rand::prelude::*;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, mpsc::error::TrySendError};
+use tokio::time::{sleep_until, Duration, Instant};
+
+use crate::wgdispatch::*;
+
+use base64::Engine;
 
 const TCP_F_CWR: u8 = 1u8 << 7;
 const TCP_F_ECE: u8 = 1u8 << 6;
@@ -25,14 +30,6 @@ const TCP_MIN_HEADER: usize = 20;
 const TCP_MAX_BUFSIZE: usize = 16384;
 const TCP_MAX_SEGSIZE: usize = 1024;
 
-const IP_DEFAULT_TTL: u8 = 64;
-
-const IPV4_MIN_HEADER: usize = 20;
-const IPV4_VERSION: u8 = 4;
-
-const IPV6_MIN_HEADER: usize = 40;
-const IPV6_VERSION: u8 = 6;
-
 struct WgTcpPacket {
     ip: Vec<u8>,
     tcp: [u8; TCP_MIN_HEADER],
@@ -40,10 +37,7 @@ struct WgTcpPacket {
 }
 
 pub struct WgTcpStream {
-    local_addr: IpAddr,
-    local_port: u16,
-    remote_addr: IpAddr,
-    remote_port: u16,
+    pub tuple: WgSocketTuple,
     urgent: u16,
 
     // Outgoing data
@@ -57,53 +51,19 @@ pub struct WgTcpStream {
     rxstate: u8,
     rxseq: u32,
 
+    // Retransmission timers
+    rto_timeout: Instant,
+    rto_srtt: Option<Duration>,
+    rto_rttvar: Option<Duration>,
+
     // packet send/receive channels.
     txchannel: mpsc::Sender<Vec<u8>>,
     rxchannel: mpsc::Receiver<Vec<u8>>,
-    extchannel: mpsc::Sender<Vec<u8>>,
 }
 
 pub struct WgTcpPacketIter<'a> {
     stream: &'a WgTcpStream,
     offset: usize,
-}
-
-fn inet_chksum(buf: &[u8], seed: u16) -> u16 {
-    let mut sum = seed as u32;
-    for i in buf.chunks_exact(2) {
-        sum += NetworkEndian::read_u16(i) as u32;
-    }
-    if (buf.len() % 1) != 0 {
-        sum = sum + buf[buf.len() - 1] as u32;
-    }
-    sum = (sum & 0xffff) + (sum >> 16);
-    sum = (sum & 0xffff) + (sum >> 16);
-    sum as u16
-}
-
-fn phdr_chksum(src: &IpAddr, dst: &IpAddr, length: usize, proto: u8) -> u16 {
-    let mut chksum = 0u16;
-    chksum = match src {
-        IpAddr::V4(x) => inet_chksum(&x.octets(), chksum),
-        IpAddr::V6(x) => inet_chksum(&x.octets(), chksum),
-    };
-    chksum = match dst {
-        IpAddr::V4(x) => inet_chksum(&x.octets(), chksum),
-        IpAddr::V6(x) => inet_chksum(&x.octets(), chksum),
-    };
-
-    match src {
-        IpAddr::V4(_) => {
-            let phdr = [0u8, proto, (length >> 8) as u8, length as u8];
-            inet_chksum(&phdr, chksum)
-        },
-        IpAddr::V6(_) => {
-            let mut phdr = [0u8; 8];
-            NetworkEndian::write_u32(&mut phdr[0..4], length as u32);
-            phdr[7] = proto;
-            inet_chksum(&phdr, chksum)
-        },
-    }
 }
 
 impl WgTcpPacket {
@@ -129,10 +89,14 @@ impl WgTcpStream {
 
         let (ext, rx) = mpsc::channel(32);
         Ok(Self {
-            local_addr: src.unwrap().clone(),
-            local_port: (rand::rng().next_u32() as u16 % 16384u16) + 49152u16,
-            remote_addr: dst.ip().clone(),
-            remote_port: dst.port(),
+            tuple: WgSocketTuple{
+                local_addr: src.unwrap().clone(),
+                local_port: (rand::rng().next_u32() as u16 % 16384u16) + 49152u16,
+                remote_addr: dst.ip().clone(),
+                remote_port: dst.port(),
+                proto: libc::IPPROTO_TCP as u8,
+                channel: Some(ext),
+            },
             urgent: 0,
             txbuf: VecDeque::with_capacity(TCP_MAX_BUFSIZE),
             txstate: 0,
@@ -141,32 +105,41 @@ impl WgTcpStream {
             rxbuf: VecDeque::with_capacity(TCP_MAX_BUFSIZE),
             rxstate: 0,
             rxseq: 0,
+            rto_timeout: Instant::now(),
+            rto_srtt: None,
+            rto_rttvar: None,
             txchannel: channel.clone(),
             rxchannel: rx,
-            extchannel: ext,
         })
     }
 
-    fn recv_ack(&mut self, seq: u32, window: u16) {
-        let diff: i32 = (seq - self.txseq) as i32;
+    fn seqdiff(&self, seq: u32) -> Option<usize> {
+        let diff = (seq - self.txseq) as i32;
         if diff < 0 {
-            // Stale ack
-            return;
+            return None;
+        } else {
+            return Some(diff as usize);
         }
-        let diff = diff as usize;
-        if diff > self.txbuf.len() {
-            // We could not possibly have sent this data yet.
-            // Is a TCP_F_RST appropriate here?
-            return;
-        }
+    }
 
-        if self.txstate & TCP_F_SYN == 0 {
-            self.txstate = self.txstate | TCP_F_SYN;
-        }
+    fn recv_ack(&mut self, seq: u32, window: u16) {
+        eprintln!("tcp ack {seq} {window}");
+        if let Some(diff) = self.seqdiff(seq) {
+            eprintln!("tcp ack {seq} {diff} {window}");
+            if diff > self.txbuf.len() {
+                // We could not possibly have sent this data yet.
+                // Is a TCP_F_RST appropriate here?
+                return;
+            }
 
-        self.txbuf.drain(0..diff);
-        self.txseq = seq;
-        self.txwindow = window as usize;
+            if self.txstate & TCP_F_SYN == 0 {
+                self.txstate = self.txstate | TCP_F_SYN;
+            }
+
+            self.txbuf.drain(0..diff);
+            self.txseq = seq;
+            self.txwindow = window as usize;
+        }
     }
 
     fn recv_tcp(&mut self, segment: &[u8]) {
@@ -176,24 +149,28 @@ impl WgTcpStream {
         let hdrlen = (segment[12] >> 4) as usize;
 
         // Validate the checksum.
-        let chksum = phdr_chksum(&self.remote_addr, &self.local_addr, segment.len(), libc::IPPROTO_TCP as u8);
-        if inet_chksum(segment, chksum) != 0u16 {
+        let chksum = self.tuple.phdr_chksum(segment.len());
+        if !inet_chksum(segment, chksum) != 0u16 {
             // TCP checksum is invalid.
+            eprintln!("tcp drop checksum");
             return;
         }
 
-        if NetworkEndian::read_u16(&segment[0..2]) != self.remote_port {
+        if NetworkEndian::read_u16(&segment[0..2]) != self.tuple.remote_port {
             // Source port mismatch
+            eprintln!("tcp drop sport");
             return;
         }
-        if NetworkEndian::read_u16(&segment[2..4]) != self.local_port {
+        if NetworkEndian::read_u16(&segment[2..4]) != self.tuple.local_port {
             // Destination port mismatch
+            eprintln!("tcp drop dport");
             return;
         }
 
         let seq = NetworkEndian::read_u32(&segment[4..8]);
         let flags = segment[13];
         let payload = &segment[hdrlen..];
+        eprintln!("tcp recv {seq} {flags}");
 
         // Handle state changes.
         if (flags & TCP_F_SYN != 0) && (self.rxstate & TCP_F_SYN == 0) {
@@ -227,24 +204,26 @@ impl WgTcpStream {
     }
 
     fn recv_ipv4(&mut self, packet: &[u8]) {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(packet);
+
         let version = packet[0] >> 4;
         let ihl = ((packet[0] & 0xf) * 4) as usize;
         if (version != IPV4_VERSION) || (ihl < 20) || (packet.len() < ihl) {
             // Bad version or header is truncated.
             return;
         }
-        if inet_chksum(&packet[0..ihl], 0) != 0u16 {
+        if !inet_chksum(&packet[0..ihl], 0) != 0u16 {
             // Header checksum is invalid.
             return;
         }
 
         let src: [u8; 4] = packet[12..16].try_into().unwrap();
-        if self.remote_addr != IpAddr::V4(Ipv4Addr::from_octets(src)) {
+        if self.tuple.remote_addr != IpAddr::V4(Ipv4Addr::from_octets(src)) {
             // Source address mismatch
             return;
         }
         let dst: [u8; 4] = packet[16..20].try_into().unwrap();
-        if self.local_addr != IpAddr::V4(Ipv4Addr::from_octets(dst)) {
+        if self.tuple.local_addr != IpAddr::V4(Ipv4Addr::from_octets(dst)) {
             // Destination address mismatch
             return;
         }
@@ -292,12 +271,12 @@ impl WgTcpStream {
         }
 
         let src: [u8; 16] = packet[8..24].try_into().unwrap();
-        if self.remote_addr != IpAddr::V6(Ipv6Addr::from_octets(src)) {
+        if self.tuple.remote_addr != IpAddr::V6(Ipv6Addr::from_octets(src)) {
             // Source address mismatch
             return;
         }
         let dst: [u8; 16] = packet[24..40].try_into().unwrap();
-        if self.local_addr != IpAddr::V6(Ipv6Addr::from_octets(dst)) {
+        if self.tuple.local_addr != IpAddr::V6(Ipv6Addr::from_octets(dst)) {
             // Destination address mismatch
             return;
         }
@@ -317,63 +296,11 @@ impl WgTcpStream {
         }
     }
 
-    // Sends a single IPv4 packet through the tunnel.
-    fn send_ipv4(&self, dst: &Ipv4Addr, proto: u8, length: usize) -> [u8; IPV4_MIN_HEADER] {
-        const IDENT: u16 = 0;
-        const FRAG: u16 = 0;
-        let total_length = (IPV4_MIN_HEADER + length) as u16;
-
-        // Build the IPv4 header.
-        let mut ipv4hdr = [0u8; IPV4_MIN_HEADER];
-        ipv4hdr[0] = (IPV4_VERSION << 4) + (IPV4_MIN_HEADER as u8 / 4);
-        ipv4hdr[1] = 0;
-        NetworkEndian::write_u16(&mut ipv4hdr[2..4], total_length);
-        NetworkEndian::write_u16(&mut ipv4hdr[4..6], IDENT);
-        NetworkEndian::write_u16(&mut ipv4hdr[6..8], FRAG);
-        ipv4hdr[8] = IP_DEFAULT_TTL;
-        ipv4hdr[9] = proto as u8;
-        ipv4hdr[10] = 0;
-        ipv4hdr[11] = 0;
-        match self.local_addr {
-            IpAddr::V4(src) => ipv4hdr[12..16].copy_from_slice(&src.octets()),
-            IpAddr::V6(_) => panic!("Attempt to send IPv4 packet from IPv6 stream"),
-        };
-        ipv4hdr[16..20].copy_from_slice(&dst.octets());
-
-        let chksum = inet_chksum(&ipv4hdr, 0);
-        NetworkEndian::write_u16(&mut ipv4hdr[10..12], !chksum);
-
-        ipv4hdr
-    }
-
-    fn send_ipv6(&self, dst: &Ipv6Addr, proto: u8, length: usize) -> [u8; IPV6_MIN_HEADER] {
-        // Build the IPv6 header.
-        let mut ipv6hdr = [0u8; IPV6_MIN_HEADER];
-        ipv6hdr[0] = IPV6_VERSION << 4;
-        NetworkEndian::write_u16(&mut ipv6hdr[4..6], length as u16);
-        ipv6hdr[6] = proto as u8;
-        ipv6hdr[7] = IP_DEFAULT_TTL;
-        match self.local_addr {
-            IpAddr::V6(src) => ipv6hdr[8..24].copy_from_slice(&src.octets()),
-            IpAddr::V4(_) => panic!("Attempt to send IPv6 packet from IPv4 stream"),
-        };
-        ipv6hdr[24..40].copy_from_slice(&dst.octets());
-
-        ipv6hdr
-    }
-
-    fn send_pkt(&self, proto: u8, length: usize) -> Vec<u8> {
-        match self.remote_addr {
-            IpAddr::V4(dst) => self.send_ipv4(&dst, proto, length).to_vec(),
-            IpAddr::V6(dst) => self.send_ipv6(&dst, proto, length).to_vec(),
-        }
-    }
-
     fn send_tcp(&self, flags: u8, seq: u32, payload: Vec<u8>) -> WgTcpPacket {
         // Build the TCP segment header.
         let mut header = [0u8; 20];
-        NetworkEndian::write_u16(&mut header[0..2], self.local_port);
-        NetworkEndian::write_u16(&mut header[2..4], self.remote_port);
+        NetworkEndian::write_u16(&mut header[0..2], self.tuple.local_port);
+        NetworkEndian::write_u16(&mut header[2..4], self.tuple.remote_port);
         NetworkEndian::write_u32(&mut header[4..8], seq);
         NetworkEndian::write_u32(&mut header[8..12], self.rxseq);
         header[12] = (header.len() as u8 / 4) << 4;
@@ -385,65 +312,69 @@ impl WgTcpStream {
 
         // Compute the checksum.
         let tcplen = header.len() + payload.len();
-        let mut chksum = phdr_chksum(&self.local_addr, &self.remote_addr, tcplen, libc::IPPROTO_TCP as u8);
+        let mut chksum = self.tuple.phdr_chksum(tcplen);
         chksum = inet_chksum(&header, chksum);
         chksum = inet_chksum(payload.as_slice(), chksum);
         NetworkEndian::write_u16(&mut header[16..18], !chksum);
 
         WgTcpPacket{
-            ip: self.send_pkt(libc::IPPROTO_TCP as u8, tcplen),
+            ip: self.tuple.build_pkt(tcplen),
             tcp: header,
             payload: payload,
         }
     }
 
-    fn next_pkt(&self, offset: usize) -> Option<WgTcpPacket> {
-        // Resend the SYN if we haven't opened the connection yet.
+    // Resend the first TCP packet or a keepalive if there's nothing to send.
+    fn first_pkt(&self) -> WgTcpPacket {
         if self.txstate & TCP_F_SYN == 0 {
-            if offset > 0 {
-                return None;
-            } else {
-                return Some(self.send_tcp(TCP_F_SYN, self.txseq, Vec::new()));
-            }
+            // Send the SYN if we haven't opened the connection yet.
+            self.send_tcp(TCP_F_SYN, self.txseq.wrapping_sub(1), Vec::new())
+        } else if self.txstate & TCP_F_RST != 0 {
+            // Send a RST if the connection is an error state.
+            self.send_tcp(TCP_F_RST, self.txseq, Vec::new())
+        } else if self.txbuf.is_empty() {
+            // Send a TCP keepalive if the transmit buffer is empty.
+            let mask = TCP_F_ACK | TCP_F_FIN;
+            self.send_tcp(self.txstate & mask, self.txseq, Vec::new())
+        } else {
+            // Otherwise, there is data to send, do so.
+            self.next_pkt(0).unwrap()
         }
+    }
 
-        // Send a RST if the connection is an error state.
-        if self.txstate & TCP_F_RST != 0 {
-            if offset > 0 {
-                return None;
-            } else {
-                return Some(self.send_tcp(TCP_F_RST, self.txseq, Vec::new()));
-            }
+    fn next_pkt(&self, offset: usize) -> Option<WgTcpPacket> {
+        // We should not be called in these states.
+        if (self.txstate & TCP_F_SYN == 0) || (self.txstate & TCP_F_RST != 0) {
+            return None;
         }
 
         // Otherwise, send data from the txbuf if we have anything to send.
-        if (self.txbuf.len() > offset) && (offset < self.txwindow) {
-            let mut txlen = self.txwindow - offset;
-            if txlen > TCP_MAX_SEGSIZE {
-                txlen = TCP_MAX_SEGSIZE;
-            }
-
-            let (first, second) = self.txbuf.as_slices();        
-            let chunk = if first.len() < offset {
-                let begin = first.len() - offset;
-                second[begin..(begin+txlen)].to_vec()
-            } else if first.len() > offset + txlen {
-                first[offset..(offset+txlen)].to_vec()
-            } else {
-                let end = offset + txlen - first.len();
-                [&first[offset..], &second[0..end]].concat()
-            };
-
-            // Set TCP_F_FIN if this would be the last segment.
-            let mut flags = self.txstate & TCP_F_ACK;
-            if (self.txstate & TCP_F_FIN != 0) && (offset + txlen >= self.txbuf.len()) {
-                flags = flags | TCP_F_FIN;
-            }
-            return Some(self.send_tcp(flags, self.txseq + offset as u32, chunk));
+        if (self.txbuf.len() <= offset) || (offset >= self.txwindow) {
+            return None;
         }
 
-        // Otherwise, we have nothing to send.
-        None
+        let mut txlen = self.txwindow - offset;
+        if txlen > TCP_MAX_SEGSIZE {
+            txlen = TCP_MAX_SEGSIZE;
+        }
+
+        let (first, second) = self.txbuf.as_slices();        
+        let chunk = if first.len() < offset {
+            let begin = first.len() - offset;
+            second[begin..(begin+txlen)].to_vec()
+        } else if first.len() > offset + txlen {
+            first[offset..(offset+txlen)].to_vec()
+        } else {
+            let end = offset + txlen - first.len();
+            [&first[offset..], &second[0..end]].concat()
+        };
+
+        // Set TCP_F_FIN if this would be the last segment.
+        let mut flags = self.txstate & TCP_F_ACK;
+        if (self.txstate & TCP_F_FIN != 0) && (offset + txlen >= self.txbuf.len()) {
+            flags = flags | TCP_F_FIN;
+        }
+        Some(self.send_tcp(flags, self.txseq + offset as u32, chunk))
     }
 
     pub fn packets(&self) -> WgTcpPacketIter<'_> {
@@ -452,20 +383,65 @@ impl WgTcpStream {
             offset: 0,
         }
     }
+
+    fn retransmit(&mut self)-> io::Result<()> {
+        // HACK: Fixed retransmission timer for now...
+        self.rto_timeout = Instant::now() + Duration::from_millis(500);
+
+        for pkt in self.packets() {
+            let encoded = base64::engine::general_purpose::STANDARD.encode(pkt.as_slice());
+            eprintln!("Sending packet {}", encoded);
+        
+            match self.txchannel.try_send(pkt) {
+                Ok(_) => {},
+                Err(TrySendError::Full(_)) => return Ok(()),
+                Err(TrySendError::Closed(_)) => {
+                    return Err(io::Error::from(io::ErrorKind::NetworkDown));
+                },
+            };
+        }
+
+        Ok(())
+    }
+
+    // Receive and process packets until we receive an ack for the desired
+    // sequence number and return the length of data available for reading.
+    async fn process(&mut self, seq: u32) -> io::Result<usize> {
+        while (self.txstate & TCP_F_SYN == 0) && self.seqdiff(seq).is_some() {
+            tokio::select! {
+                Some(buf) = self.rxchannel.recv() => {
+                    self.recv_pkt(buf.as_slice());
+                }
+                _ = sleep_until(self.rto_timeout) => {
+                    self.retransmit()?;
+                }
+            }
+        }
+
+        Ok(self.rxbuf.len())
+    }
+
+    pub async fn connect(&mut self) -> io::Result<()> {
+        self.process(self.txseq).await.map(|_| ())
+    }
 }
 
 impl<'a> Iterator for WgTcpPacketIter<'a> {
     type Item = Vec<u8>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let pkt = self.stream.next_pkt(self.offset)?;
-        if pkt.payload.len() > 0 {
-            self.offset += pkt.payload.len();
-        } else {
-            self.offset = usize::MAX;
+        if self.offset == 0 {
+            let pkt = self.stream.first_pkt();
+            self.offset = if pkt.payload.is_empty() { usize::MAX } else { pkt.payload.len() };
+            return Some(pkt.as_bytes());
         }
 
-        self.offset += pkt.payload.len();
-        Some(pkt.as_bytes())
+        if let Some(pkt) = self.stream.next_pkt(self.offset) {
+            self.offset += pkt.payload.len();
+            return Some(pkt.as_bytes());
+        }
+        
+        self.offset = usize::MAX;
+        None
     }
 }
