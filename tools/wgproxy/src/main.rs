@@ -4,6 +4,7 @@
 
 pub use crate::wgtunnel::*;
 pub use crate::wgtcp::*;
+pub use crate::wgpcap::*;
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, ToSocketAddrs, UdpSocket};
@@ -17,6 +18,7 @@ use regex::Regex;
 mod wgdispatch;
 mod wgtunnel;
 mod wgtcp;
+mod wgpcap;
 
 #[derive(Clone)]
 enum WgEndpoint {
@@ -59,6 +61,9 @@ struct Cli {
     /// Target TCP port.
     #[arg(short, long, value_parser = parse_nonzero_port, default_value_t = 1337u16)]
     port: u16,
+    /// Pcap logging file.
+    #[arg(long)]
+    pcap: Option<String>,
 }
 
 fn parse_nonzero_port(s: &str) -> Result<u16, String> {
@@ -242,6 +247,7 @@ impl Cli {
         let config = WgTunnelConfig{
             private_key: self.key.unwrap(),
             public_key: self.pubkey.unwrap(),
+            logger: self.pcap.clone(),
         };
         let sock = self.open_wg_socket()?;
         let mut tunnel = WgTunnel::new(sock, &config)?;

@@ -3,8 +3,11 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 pub use crate::wgdispatch::*;
+pub use crate::wgpcap::WgPcapLogger;
+
 use std::collections::HashSet;
 use std::io;
+use std::io::Write;
 use std::net;
 use std::time::Duration;
 
@@ -26,11 +29,13 @@ pub const WG_TUNNEL_MTU: usize = 1280;
 pub struct WgTunnelConfig {
     pub private_key: [u8; 32],
     pub public_key: [u8; 32],
+    pub logger: Option<String>,
 }
 
 pub(self) struct WgTunnelWorker {
     sock: UdpSocket,
     tunn: Tunn,
+    logger: Option<WgPcapLogger>,
     handshake: watch::Sender<Option<Instant>>,
     setup: mpsc::Receiver<WgSocketTuple>,
     txqueue: mpsc::Receiver<Vec<u8>>,
@@ -61,6 +66,7 @@ impl WgTunnel {
                 rand::rng().next_u32() % (1u32 << 24),
                 None,
             ),
+            logger: if let Some(ref p) = config.logger { Some(WgPcapLogger::create(p)?) } else { None },
             handshake: txhs,
             setup: rxsetup,
             txqueue: rxpkt,
@@ -106,6 +112,10 @@ impl WgTunnel {
 
 impl WgTunnelWorker {
     fn pktprocess(&mut self, packet: &[u8]) -> io::Result<()> {
+        if let Some(pcap) = self.logger.as_mut() {
+            let _ = pcap.write(packet);
+        };
+
         let encoded = base64::engine::general_purpose::STANDARD.encode(packet);
         if let Some(tuple) = WgSocketTuple::from_packet(packet) {
             let result = self.sockets.get(&tuple)
@@ -147,6 +157,11 @@ impl WgTunnelWorker {
             let mut buffer = [0u8; WG_HANDSHAKE_MAX_SIZE];
             let result = self.tunn.format_handshake_initiation(&mut buffer, true);
             return self.wgprocess(result).await
+        }
+
+        // Log traffic to the pcap file, if present.
+        if let Some(pcap) = self.logger.as_mut() {
+            let _ = pcap.write(plaintext.as_slice());
         }
 
         let mut ciphertext = Vec::new();

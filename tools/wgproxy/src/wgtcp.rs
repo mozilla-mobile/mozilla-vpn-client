@@ -424,6 +424,29 @@ impl WgTcpStream {
     pub async fn connect(&mut self) -> io::Result<()> {
         self.process(self.txseq).await.map(|_| ())
     }
+
+    pub async fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let mut offset: usize = 0;
+        while offset < buf.len() {
+            // Copy data into the transmit buffer.
+            let remainder = &buf[offset..];
+            let available = self.txbuf.capacity() - self.txbuf.len();
+            if remainder.len() < available {
+                self.txbuf.extend(remainder);
+                offset += remainder.len();
+            } else if available > 0 {
+                let end = offset + available;
+                self.txbuf.extend(&remainder[offset..end]);
+                offset += available;
+            }
+
+            // Process packets until the transmit data is acknowledged.
+            let seq = self.txseq.wrapping_add(self.txbuf.len() as u32);
+            self.process(seq).await?;
+        }
+
+        Ok(offset)
+    }
 }
 
 impl<'a> Iterator for WgTcpPacketIter<'a> {
