@@ -58,6 +58,18 @@ pub const IPV4_VERSION: u8 = 4;
 pub const IPV6_MIN_HEADER: usize = 40;
 pub const IPV6_VERSION: u8 = 6;
 
+pub use libc::IPPROTO_TCP;
+pub use libc::IPPROTO_HOPOPTS;
+pub use libc::IPPROTO_ROUTING;
+pub use libc::IPPROTO_FRAGMENT;
+pub use libc::IPPROTO_AH;
+pub use libc::IPPROTO_ESP;
+pub use libc::IPPROTO_DSTOPTS;
+
+pub const IPPROTO_MH: c_int = 135;
+pub const IPPROTO_HIP: c_int = 139;
+pub const IPPROTO_SHIM6: c_int = 140;
+
 pub fn inet_chksum(buf: &[u8], seed: u16) -> u16 {
     let mut sum = seed as u32;
     for i in buf.chunks_exact(2) {
@@ -74,7 +86,7 @@ pub fn inet_chksum(buf: &[u8], seed: u16) -> u16 {
 impl WgSocketTuple {
     fn peekports(proto: u8, payload: &[u8]) -> (u16, u16) {
         match proto as c_int {
-            libc::IPPROTO_TCP => {
+            IPPROTO_TCP => {
                 if payload.len() < 4 {
                     return (0, 0);
                 }
@@ -82,13 +94,15 @@ impl WgSocketTuple {
                 let dst = NetworkEndian::read_u16(&payload[2..4]);
                 return (src, dst);
             },
-            libc::IPPROTO_HOPOPTS => {},
-            libc::IPPROTO_ROUTING => {},
-            libc::IPPROTO_FRAGMENT => { return (0, 0); },
-            libc::IPPROTO_AH => {},
-            libc::IPPROTO_ESP => {},
-            libc::IPPROTO_DSTOPTS => {},
-            libc::IPPROTO_MH => {},
+            IPPROTO_HOPOPTS => {},
+            IPPROTO_ROUTING => {},
+            IPPROTO_FRAGMENT => { return (0, 0); },
+            IPPROTO_AH => {},
+            IPPROTO_ESP => {},
+            IPPROTO_DSTOPTS => {},
+            IPPROTO_MH => {},
+            IPPROTO_HIP => {},
+            IPPROTO_SHIM6 => {},
             _ => { return (0, 0); },
         }
 

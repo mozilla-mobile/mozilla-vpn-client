@@ -8,7 +8,6 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::collections::VecDeque;
 
 use byteorder::{ByteOrder, NetworkEndian};
-use libc;
 use rand::prelude::*;
 use tokio::sync::{mpsc, mpsc::error::TrySendError};
 use tokio::time::{sleep_until, Duration, Instant};
@@ -236,14 +235,16 @@ impl WgTcpStream {
 
     fn recv_proto_v6(&mut self, proto: u8, payload: &[u8]) {
         match proto as c_int {
-            libc::IPPROTO_TCP => return self.recv_tcp(payload),
-            libc::IPPROTO_HOPOPTS => {},
-            libc::IPPROTO_ROUTING => {},
-            libc::IPPROTO_FRAGMENT => return, // defrag not supported.
-            libc::IPPROTO_AH => {},
-            libc::IPPROTO_ESP => {},
-            libc::IPPROTO_DSTOPTS => {},
-            libc::IPPROTO_MH => {},
+            IPPROTO_TCP => return self.recv_tcp(payload),
+            IPPROTO_HOPOPTS => {},
+            IPPROTO_ROUTING => {},
+            IPPROTO_FRAGMENT => return, // defrag not supported.
+            IPPROTO_AH => {},
+            IPPROTO_ESP => {},
+            IPPROTO_DSTOPTS => {},
+            IPPROTO_MH => {},
+            IPPROTO_HIP => {},
+            IPPROTO_SHIM6 => {},
             _ => return,
         }
 
