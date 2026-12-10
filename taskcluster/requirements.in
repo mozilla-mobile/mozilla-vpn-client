@@ -2,5 +2,5 @@
 # https://taskcluster-taskgraph.readthedocs.io/en/latest/howto/bootstrap-taskgraph.html
 
 mozilla-repo-urls==0.2.2
-mozilla-taskgraph>=5.0.1
-taskcluster-taskgraph>=24.3.0
+mozilla-taskgraph>=6.0.0
+taskcluster-taskgraph>=25.1.0
