@@ -2,10 +2,8 @@
 // "Extra" fields are used only to get a localized string.
 api.addon.composer.remove('extra_1');
 
-if (('updateTime' in api.settings)) {
-  api.addon.date = (api.settings.updateTime.getTime() / 1000);
-}
-
+// Do not show future date: If datestamp is after now, show now for datestamp.
+api.addon.date = Math.min(api.addon.date.getTime(), Date.now() / 1000);
 
 // Macos v2.16.0 requires a web-based update.
 if (api.env.platform === 'macos' && api.env.versionString === '2.16.0') {
