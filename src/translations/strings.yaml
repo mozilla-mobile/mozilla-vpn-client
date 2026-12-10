@@ -119,16 +119,16 @@ serversView:
     value: Unavailable locations
     comment: Collapsible section header at the bottom of the country list, grouping countries that cannot be used with the currently selected obfuscation method.
   unavailableLocationsDescription:
-    value: No server in these countries supports the selected obfuscation method.
+    value: No server in these countries supports the current obfuscation method.
     comment: Explanation shown under the "Unavailable locations" section header in the server list.
   unavailableCitiesLabel:
     value: Unavailable cities
     comment: Collapsible section header inside a country, grouping the cities of that country that cannot be used with the currently selected obfuscation method.
   unavailableCitiesDescription:
-    value: No server in these cities supports the selected obfuscation method.
+    value: No server in these cities supports the current obfuscation method.
     comment: Explanation shown under the "Unavailable cities" section header inside a country in the server list.
   unavailableCityAccessibleDescription:
-    value: This location does not support the selected obfuscation method.
+    value: This location does not support the current obfuscation method.
     comment: Screen reader description of a city in the server list that cannot be selected because none of its servers support the selected obfuscation method.
 
 languageView:
