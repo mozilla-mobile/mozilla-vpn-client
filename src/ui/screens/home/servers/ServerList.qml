@@ -33,6 +33,27 @@ FocusScope {
         multiHopStackView.pop();
     }
 
+    // A country is usable if at least one of its cities can serve the selected
+    // obfuscation method. The multihop exit does not obfuscate, so every
+    // country is usable there.
+    function countryOffersSelectedObfuscationMethod(country) {
+        if (currentServer.whichHop === "multiHopExitServer") {
+            return true;
+        }
+        return country.cities.some(city => VPNCurrentServer.cityOffersSelectedObfuscationMethod(country.code, city.name));
+    }
+
+    function countryMatchesSearch(country, searchString) {
+        const includesSearchString = nameString => (
+            nameString.toLowerCase().includes(searchString)
+            );
+        const includesName = includesSearchString(country.name);
+        const includesLocalizedName = includesSearchString(country.localizedName);
+        const matchesCountryCode = country.code.toLowerCase() === searchString;
+
+        return includesName || includesLocalizedName || matchesCountryCode;
+    }
+
     function scrollToActiveServer(serverListFlickable) {
         if (!(serverListFlickable && serverListFlickable.countries)) {
             return;
@@ -355,19 +376,14 @@ FocusScope {
                     objectName: "countrySearchBar"
 
                     _filterProxySource: VPNServerCountryModel
-                    _filterProxyCallback: country => {
-                                              const searchString = getSearchBarText();
-                                              const includesSearchString = nameString => (
-                                                  nameString.toLowerCase().includes(searchString)
-                                                  );
-                                              const includesName = includesSearchString(country.name);
-                                              const includesLocalizedName = includesSearchString(country.localizedName);
-                                              const matchesCountryCode = country.code.toLowerCase() === searchString;
-
-                                              return includesName || includesLocalizedName || matchesCountryCode;
-                                          }
-                    _searchBarHasError: countriesRepeater.count === 0
+                    _filterProxyCallback: country => countryMatchesSearch(country, getSearchBarText())
+                                          && countryOffersSelectedObfuscationMethod(country)
+                    _searchBarHasError: countriesRepeater.count === 0 && unavailableCountriesRepeater.count === 0
                     _searchBarPlaceholderText: MZI18n.ServersViewSearchPlaceholder
+                    _editCallback: () => {
+                        unavailableCountriesModel.invalidate();
+                        unavailableCountriesSection.expanded = getSearchBarText().length > 0;
+                    }
 
                     anchors {
                         left: parent.left
@@ -395,6 +411,57 @@ FocusScope {
                     id: countriesRepeater
                     model: searchBar.getProxyModel()
                     delegate: ServerCountry {}
+                }
+
+                UnavailableLocationsSection {
+                    id: unavailableCountriesSection
+                    objectName: "serverUnavailableCountriesSection"
+
+                    width: parent.width
+                    bodySpacing: serverList.spacing
+                    visible: unavailableCountriesRepeater.count > 0
+                    title: MZI18n.ServersViewUnavailableLocationsLabel
+                    description: MZI18n.ServersViewUnavailableLocationsDescription
+
+                    onHeaderUpPressed: {
+                        if (countriesRepeater.count > 0) {
+                            countriesRepeater.itemAt(countriesRepeater.count - 1).forceActiveFocus();
+                        } else {
+                            recentConnections.focusItemAt(recentConnections.numVisibleConnections - 1);
+                        }
+                    }
+                    onHeaderDownPressed: {
+                        if (expanded && unavailableCountriesRepeater.count > 0) {
+                            unavailableCountriesRepeater.itemAt(0).forceActiveFocus();
+                        } else if (countriesRepeater.count > 0) {
+                            countriesRepeater.itemAt(0).forceActiveFocus();
+                        }
+                    }
+
+                    Repeater {
+                        id: unavailableCountriesRepeater
+                        model: unavailableCountriesModel
+                        delegate: ServerCountry {
+                            countryRepeater: unavailableCountriesRepeater
+                        }
+                    }
+                }
+
+                // Countries with no city supporting the selected obfuscation
+                // method, shown in the "Unavailable locations" section above.
+                MZFilterProxyModel {
+                    id: unavailableCountriesModel
+                    source: VPNServerCountryModel
+                    filterCallback: country => countryMatchesSearch(country, searchBar.getSearchBarText())
+                                    && !countryOffersSelectedObfuscationMethod(country)
+                }
+
+                Connections {
+                    target: MZSettings
+                    function onObfuscationPolicyChanged() {
+                        searchBar.getProxyModel().invalidate();
+                        unavailableCountriesModel.invalidate();
+                    }
                 }
             }
         }

@@ -21,19 +21,45 @@ MZClickableRow {
     property string _countryCode: code
     property var currentCityIndex
     property alias serverCountryName: countryName.text
-    property var cityListExpandedHeight: 54 * cities.length
-    property bool ready: cityListVisible && !(scrollAnimation.running || listOpenTransition.running || listClosedTransition.running)
+    property var countryRepeater: countriesRepeater
+    readonly property int cityRowHeight: 54
+    readonly property int cityLabelLeftPadding: 38
+    property var cityListExpandedHeight: cityRowHeight * (cities.length - unavailableCities.length)
+        + (showUnavailableSection ? cityRowHeight * (unavailableSectionExpanded ? unavailableCities.length + 1 : 1)
+                                  : cityRowHeight * unavailableCities.length)
+    property bool ready: cityListVisible && !(scrollAnimation.running || heightAnim.running)
 
+    // Skip the height animation for a country that starts expanded.
+    property bool _initialized: false
     Component.onCompleted:{
        cityLoader.active = cityListVisible
-       serverCountry.height = serverCountryRow.height + (cityListVisible ? cityListExpandedHeight : 0)
+       _initialized = true
     }
 
     // The city connection score can be used for every case except the multihop exit location,
     // where we need to use the scoring between the entry and exit locations instead.
     property bool useMultiHopScore: (focusScope.currentServer.whichHop === "multiHopExitServer")
 
-    property bool hasAvailableCities: cities.reduce((initialValue, city) => (initialValue || city.connectionScore >= 0), false)
+    // The multihop exit does not obfuscate, so no city is filtred.
+    property var unavailableCities: {
+        MZSettings.obfuscationPolicy;
+        if (useMultiHopScore) {
+            return [];
+        }
+        return cities.filter(city => !VPNCurrentServer.cityOffersSelectedObfuscationMethod(code, city.name));
+    }
+    property var availableCities: {
+        MZSettings.obfuscationPolicy;
+        if (useMultiHopScore) {
+            return cities;
+        }
+        return cities.filter(city => VPNCurrentServer.cityOffersSelectedObfuscationMethod(code, city.name));
+    }
+    // Nested section only for partially available countries; fully unavailable
+    // ones already live in the list-level "Unavailable locations" section.
+    property bool showUnavailableSection: unavailableCities.length > 0 && availableCities.length > 0
+    property bool unavailableSectionExpanded: unavailableCities.some(city => code === focusScope.currentServer.countryCode
+                                                                           && city.name === focusScope.currentServer.cityName)
 
     function openCityList() {
         if(!cityListVisible){
@@ -63,54 +89,52 @@ MZClickableRow {
 
     activeFocusOnTab: true
     accessibleName: localizedName
-    Keys.onDownPressed: countriesRepeater.itemAt(index + 1) ? countriesRepeater.itemAt(index + 1).forceActiveFocus() : countriesRepeater.itemAt(0).forceActiveFocus()
-    Keys.onUpPressed: countriesRepeater.itemAt(index - 1) ? countriesRepeater.itemAt(index - 1).forceActiveFocus() : recentConnections.focusItemAt(recentConnections.numVisibleConnections - 1)
+    Keys.onDownPressed: {
+        if (countryRepeater.itemAt(index + 1)) {
+            countryRepeater.itemAt(index + 1).forceActiveFocus();
+        } else if (countryRepeater === countriesRepeater && unavailableCountriesSection.visible) {
+            unavailableCountriesSection.focusHeader();
+        } else if (countriesRepeater.itemAt(0)) {
+            countriesRepeater.itemAt(0).forceActiveFocus();
+        } else {
+            unavailableCountriesSection.focusHeader();
+        }
+    }
+    Keys.onUpPressed: {
+        if (countryRepeater.itemAt(index - 1)) {
+            countryRepeater.itemAt(index - 1).forceActiveFocus();
+        } else if (countryRepeater === countriesRepeater) {
+            recentConnections.focusItemAt(recentConnections.numVisibleConnections - 1);
+        } else {
+            unavailableCountriesSection.focusHeader();
+        }
+    }
     Keys.onBacktabPressed: {
         serverSearchInput.forceActiveFocus();
     }
 
-    state: cityListVisible ? "listOpen" : "listClosed"
+    height: serverCountryRow.height + ((cityListVisible && cityLoader.item) ? cityLoader.item.implicitHeight : 0)
 
-    transitions: [
-        Transition {
-            id: listClosedTransition
-            to: "listClosed"
-                SequentialAnimation{
-                    ParallelAnimation {
-                        PropertyAnimation {
-                                target: cityLoader.item
-                                duration: animationDuration
-                                property: "opacity"
-                                to: 0
-                        }
-                        PropertyAnimation {
-                                target: serverCountry
-                                duration: animationDuration
-                                property: "height"
-                                to: serverCountryRow.height
-                        }
-                    }
-                    ScriptAction{
-                        // After we the close animation
-                        // we can safely unload the list
-                        script: {
-                            cityLoader.active = false;
-                        }
-                    }
+    Behavior on height {
+        enabled: serverCountry._initialized
+        NumberAnimation {
+            id: heightAnim
+            duration: animationDuration
+            easing.type: Easing.OutQuad
+            onRunningChanged: {
+                if (!running && !cityListVisible) {
+                    cityLoader.active = false;
                 }
-        },
-        Transition {
-            id: listOpenTransition
-            to: "listOpen"               
-                    PropertyAnimation {
-                        target: serverCountry
-                        duration: animationDuration
-                        property: "height"
-                        to: serverCountryRow.height + cityListExpandedHeight
-                    }
+            }
         }
+    }
 
-    ]
+    // Closing without an animation: unload the list right away.
+    onCityListVisibleChanged: {
+        if (!cityListVisible && !heightAnim.running) {
+            cityLoader.active = false;
+        }
+    }
 
     RowLayout {
         id: serverCountryRow
@@ -167,23 +191,119 @@ MZClickableRow {
             //: The title for the list of cities.
             Accessible.name: qsTrId("cities")
             Accessible.ignored: !visible
-            opacity: 1.0
+            width: cityLoader.width
+            opacity: cityListVisible ? 1 : 0
+
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: animationDuration
+                }
+            }
 
             Repeater {
                 id: citiesRepeater
-                model: cities
+                model: showUnavailableSection ? availableCities : cities
+                delegate: (availableCities.length === 0 && unavailableCities.length > 0) ? unavailableCityDelegate : cityDelegate
+            }
 
-                delegate: MZRadioDelegate {
+            UnavailableLocationsSection {
+                id: unavailableSection
+                objectName: "serverCityUnavailableSection-" + code
+
+                width: parent.width
+                visible: showUnavailableSection
+                title: MZI18n.ServersViewUnavailableCitiesLabel
+                description: MZI18n.ServersViewUnavailableCitiesDescription
+                headerHeight: cityRowHeight
+                headerSideMargin: 0
+                headerLeftPadding: 0
+                bodyLeftPadding: titleLeftPadding
+                expanded: unavailableSectionExpanded
+                onExpandedChanged: unavailableSectionExpanded = expanded
+                animateHeight: false
+                onHeaderUpPressed: {
+                    if (citiesRepeater.count > 0) {
+                        citiesRepeater.itemAt(citiesRepeater.count - 1).forceActiveFocus();
+                    }
+                }
+                animationDuration: serverCountry.animationDuration
+
+                Repeater {
+                    model: showUnavailableSection ? unavailableCities : []
+                    delegate: unavailableCityDelegate
+                }
+            }
+
+            Component {
+                id: unavailableCityDelegate
+
+                Item {
+                    id: unavailableCity
+                    property string _localizedCityName: modelData.localizedName
+
+                    objectName: "serverCityUnavailable-" + modelData.name.replace(/ /g, '_')
+                    width: parent.width
+                    height: cityRowHeight
+
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: unavailableLatencyIndicator.accessibleName.arg(_localizedCityName)
+                    Accessible.description: MZI18n.ServersViewUnavailableCityAccessibleDescription
+                    Accessible.ignored: !cityListVisible
+
+                    Component.onCompleted: {
+                        if (code === focusScope.currentServer.countryCode && modelData.name === focusScope.currentServer.cityName) {
+                            currentCityIndex = (showUnavailableSection ? availableCities.length + 1 : 0) + index;
+                        }
+                    }
+
+                    MZRadioButtonLabel {
+                        text: unavailableCity._localizedCityName
+                        color: MZTheme.colors.fontColorMuted
+                        elide: Text.ElideRight
+                        anchors {
+                            left: parent.left
+                            leftMargin: showUnavailableSection ? 0 : cityLabelLeftPadding
+                            right: unavailableLatencyIndicator.left
+                            rightMargin: MZTheme.theme.hSpacing
+                            verticalCenter: parent.verticalCenter
+                        }
+                        Accessible.ignored: true
+                    }
+
+                    ServerLatencyIndicator {
+                        id: unavailableLatencyIndicator
+                        anchors {
+                            right: parent.right
+                            rightMargin: MZTheme.theme.hSpacing
+                            verticalCenter: parent.verticalCenter
+                        }
+                        score: modelData.connectionScore
+                    }
+                }
+            }
+
+            Component {
+                id: cityDelegate
+
+                MZRadioDelegate {
                     property string _cityName: modelData.name
                     property string _countryCode: code
                     property string _localizedCityName: modelData.localizedName
-                    property bool isAvailable: modelData.connectionScore >= 0
+                    property bool isAvailable: (MZSettings.obfuscationPolicy, modelData.connectionScore >= 0)
+                        && (useMultiHopScore
+                            || VPNCurrentServer.cityOffersSelectedObfuscationMethod(code, modelData.name))
                     property int itemHeight: 54
 
                     id: del
                     objectName: "serverCity-" + del._cityName.replace(/ /g, '_')
                     activeFocusOnTab: cityListVisible
-                    Keys.onDownPressed: if (citiesRepeater.itemAt(index + 1)) citiesRepeater.itemAt(index + 1).forceActiveFocus()
+                    Keys.onDownPressed: {
+                        if (citiesRepeater.itemAt(index + 1)) {
+                            citiesRepeater.itemAt(index + 1).forceActiveFocus();
+                        } else if (showUnavailableSection) {
+                            unavailableSection.focusHeader();
+                        }
+                    }
                     Keys.onUpPressed: if (citiesRepeater.itemAt(index - 1)) citiesRepeater.itemAt(index - 1).forceActiveFocus()
                     radioButtonLabelText: _localizedCityName
                     accessibleName: latencyIndicator.accessibleName.arg(_localizedCityName)
@@ -227,7 +347,4 @@ MZClickableRow {
             }
         }
     }
-
 }
-
-

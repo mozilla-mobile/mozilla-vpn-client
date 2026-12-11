@@ -30,7 +30,7 @@ class RecommendedLocationModel final : public QAbstractListModel {
       unsigned int maxResults);
 
   static QList<QPointer<ServerCity>> recommendedLocations(
-      unsigned int maxResults);
+      unsigned int maxResults, bool requireSelectedObfuscation = true);
 
   static const ServerCity* pickBest();
 
