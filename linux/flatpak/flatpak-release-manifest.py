@@ -52,7 +52,7 @@ if __name__ == "__main__":
                         default=os.getcwd(),
                         help='Output directory for flatpak release manifest')
     parser.add_argument('-u', '--url', metavar='URL', type=str, action='store',
-                        default=f'{defaultServer}/{defaultRepository}',
+                        default=None,
                         help='URL of the git repository')
     args = parser.parse_args()
 
@@ -68,11 +68,19 @@ if __name__ == "__main__":
             with open(os.getenv("GITHUB_EVENT_PATH"), 'r') as fp:
                 webhook = json.load(fp)
                 args.commit = webhook["pull_request"]["head"]["sha"]
+                # Fork PRs host the head branch and commit on the fork repo,
+                # not on GITHUB_REPOSITORY.
+                if args.url is None:
+                    head_repo = webhook["pull_request"]["head"].get("repo") or {}
+                    args.url = head_repo.get("html_url")
         elif reftype == "branch":
             args.branch = os.getenv("GITHUB_REF_NAME")
             args.commit = os.getenv("GITHUB_SHA")
         else:
             args.branch = gitcmd("branch", "--show-current")
+
+    if args.url is None:
+        args.url = f'{defaultServer}/{defaultRepository}'
 
     # Autodetect the commit to use.
     if args.commit is None:
