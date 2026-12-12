@@ -19,6 +19,8 @@ pub struct WgSocketTuple {
     pub remote_addr: IpAddr,
     pub remote_port: u16,
     pub proto: u8,
+
+    // The channel delivers raw IPv4/IPv6 packets to the socket.
     pub channel: Option<mpsc::Sender<Vec<u8>>>,
 }
 

@@ -14,6 +14,7 @@ use std::process::ExitCode;
 use base64::Engine;
 use clap::{Parser};
 use regex::Regex;
+use tokio::net;
 
 mod wgdispatch;
 mod wgtunnel;
@@ -61,6 +62,9 @@ struct Cli {
     /// Target TCP port.
     #[arg(short, long, value_parser = parse_nonzero_port, default_value_t = 1337u16)]
     port: u16,
+    /// Listen port for TCP proxy.
+    #[arg(short, long, default_value_t = 0u16)]
+    listen: u16,
     /// Pcap logging file.
     #[arg(long)]
     pcap: Option<String>,
@@ -242,6 +246,9 @@ impl Cli {
             eprintln!("invalid configuration: {e}");
             return Err(io::Error::new(io::ErrorKind::Other, e));
         }
+
+        let listener = net::TcpListener::bind((Ipv4Addr::LOCALHOST, self.listen)).await?;
+        eprintln!("Listening on {}", listener.local_addr()?);
 
         // Open a wireguard connection to the server.
         let config = WgTunnelConfig{
