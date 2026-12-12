@@ -763,6 +763,72 @@ describe('Settings', function() {
 
     assert.equal((await vpn.getSetting('theme')), 'main');
 
+    // Click high contrast light, then confirm
+    await vpn.waitForQueryAndClick(
+        queries.screenSettings.appPreferencesView.appearanceView
+            .HIGH_CONTRAST_LIGHT_RADIO_BUTTON.visible());
+
+    if (isShowingAutomaticOption) {
+      await vpn.waitForQuery(
+          queries.screenSettings.appPreferencesView.appearanceView
+              .AUTOMATIC_RADIO_BUTTON.visible()
+              .unchecked());
+      assert.equal((await vpn.getSetting('usingSystemTheme')), false);
+    }
+
+    await vpn.waitForQuery(
+        queries.screenSettings.appPreferencesView.appearanceView
+            .HIGH_CONTRAST_LIGHT_RADIO_BUTTON.visible()
+            .checked());
+
+    await vpn.waitForQuery(queries.screenSettings.appPreferencesView
+                               .appearanceView.LIGHT_RADIO_BUTTON.visible()
+                               .unchecked());
+
+    await vpn.waitForQuery(queries.screenSettings.appPreferencesView
+                               .appearanceView.DARK_RADIO_BUTTON.visible()
+                               .unchecked());
+
+    await vpn.waitForQuery(
+        queries.screenSettings.appPreferencesView.appearanceView
+            .HIGH_CONTRAST_DARK_RADIO_BUTTON.visible()
+            .unchecked());
+
+    assert.equal((await vpn.getSetting('theme')), 'high-contrast-light');
+
+    // Click high contrast dark, then confirm
+    await vpn.waitForQueryAndClick(
+        queries.screenSettings.appPreferencesView.appearanceView
+            .HIGH_CONTRAST_DARK_RADIO_BUTTON.visible());
+
+    if (isShowingAutomaticOption) {
+      await vpn.waitForQuery(
+          queries.screenSettings.appPreferencesView.appearanceView
+              .AUTOMATIC_RADIO_BUTTON.visible()
+              .unchecked());
+      assert.equal((await vpn.getSetting('usingSystemTheme')), false);
+    }
+
+    await vpn.waitForQuery(
+        queries.screenSettings.appPreferencesView.appearanceView
+            .HIGH_CONTRAST_DARK_RADIO_BUTTON.visible()
+            .checked());
+
+    await vpn.waitForQuery(queries.screenSettings.appPreferencesView
+                               .appearanceView.LIGHT_RADIO_BUTTON.visible()
+                               .unchecked());
+
+    await vpn.waitForQuery(queries.screenSettings.appPreferencesView
+                               .appearanceView.DARK_RADIO_BUTTON.visible()
+                               .unchecked());
+
+    await vpn.waitForQuery(
+        queries.screenSettings.appPreferencesView.appearanceView
+            .HIGH_CONTRAST_LIGHT_RADIO_BUTTON.visible()
+            .unchecked());
+
+    assert.equal((await vpn.getSetting('theme')), 'high-contrast-dark');
+
     // Click automatic, then confirm
     if (isShowingAutomaticOption) {
       await vpn.waitForQueryAndClick(
@@ -781,6 +847,16 @@ describe('Settings', function() {
       await vpn.waitForQuery(queries.screenSettings.appPreferencesView
                                  .appearanceView.DARK_RADIO_BUTTON.visible()
                                  .unchecked());
+
+      await vpn.waitForQuery(
+          queries.screenSettings.appPreferencesView.appearanceView
+              .HIGH_CONTRAST_LIGHT_RADIO_BUTTON.visible()
+              .unchecked());
+
+      await vpn.waitForQuery(
+          queries.screenSettings.appPreferencesView.appearanceView
+              .HIGH_CONTRAST_DARK_RADIO_BUTTON.visible()
+              .unchecked());
 
       assert.equal((await vpn.getSetting('usingSystemTheme')), true);
     }

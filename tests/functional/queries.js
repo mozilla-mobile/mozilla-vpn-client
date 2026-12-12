@@ -403,6 +403,10 @@ const screenSettings = {
           new QmlQueryComposer('//automaticAppearanceRadioButton'),
       LIGHT_RADIO_BUTTON: new QmlQueryComposer('//lightAppearanceRadioButton'),
       DARK_RADIO_BUTTON: new QmlQueryComposer('//darkAppearanceRadioButton'),
+      HIGH_CONTRAST_LIGHT_RADIO_BUTTON:
+          new QmlQueryComposer('//highContrastLightAppearanceRadioButton'),
+      HIGH_CONTRAST_DARK_RADIO_BUTTON:
+          new QmlQueryComposer('//highContrastDarkAppearanceRadioButton'),
     },
 
     languageSettingsView: {
