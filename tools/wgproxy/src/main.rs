@@ -19,6 +19,7 @@ use tokio::net;
 mod wgdispatch;
 mod wgtunnel;
 mod wgtcp;
+mod wgtcptimers;
 mod wgpcap;
 
 #[derive(Clone)]

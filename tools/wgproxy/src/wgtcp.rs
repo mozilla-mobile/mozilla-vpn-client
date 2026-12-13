@@ -5,15 +5,16 @@
 use std::io;
 use std::ffi::c_int;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::num::Wrapping;
 use std::sync::Arc;
 use std::collections::VecDeque;
 
 use byteorder::{ByteOrder, NetworkEndian};
 use rand::prelude::*;
 use tokio::sync::{mpsc, mpsc::error::TrySendError, watch, Notify, Mutex};
-use tokio::time::{sleep_until, Duration, Instant};
 
 use crate::wgdispatch::*;
+use crate::wgtcptimers::*;
 
 const TCP_F_CWR: u8 = 1u8 << 7;
 const TCP_F_ECE: u8 = 1u8 << 6;
@@ -25,10 +26,10 @@ const TCP_F_SYN: u8 = 1u8 << 1;
 const TCP_F_FIN: u8 = 1u8 << 0;
 
 const TCP_MIN_HEADER: usize = 20;
-const TCP_MAX_BUFSIZE: usize = 16384;
-const TCP_MAX_SEGSIZE: usize = 1024;
+pub const TCP_MAX_BUFSIZE: usize = 16384;
+pub const TCP_MAX_SEGSIZE: usize = 1024;
 
-const TCP_SEQ_ROLLOVER: u32 = 1u32 << (u32::BITS - 1);
+pub const TCP_SEQ_ROLLOVER: u32 = 1u32 << (u32::BITS - 1);
 
 // Synchronized TCP flags - owned by the worker task.
 pub(self) struct WgTcpState {
@@ -172,10 +173,7 @@ pub(self) struct WgTcpWorker {
     rxbuf: Arc<Mutex<WgTcpBuffer>>,
     rxstate: WgTcpState,
 
-    // Retransmission timers
-    rto_timeout: Instant,
-    rto_srtt: Option<Duration>,
-    rto_rttvar: Option<Duration>,
+    timers: WgTcpTimers,
 
     // packet send/receive channels.
     txchannel: mpsc::Sender<Vec<u8>>,
@@ -196,6 +194,7 @@ impl WgTcpWorker {
         }
 
         // Deliver the highest received ack
+        self.timers.ack(seq);
         self.ackchannel.send_replace(seq);
         self.txwindow = window as usize;
     }
@@ -355,7 +354,7 @@ impl WgTcpWorker {
             self.recv_ipv6(packet).await;
         }
     }
-
+    
     async fn send_tcp(&self, flags: u8, seq: u32, ack: u32, window: u16, payload: Vec<u8>) -> io::Result<usize> {
         // Build the TCP segment header.
         eprintln!("tcp send {flags} {seq} {ack}");
@@ -393,9 +392,7 @@ impl WgTcpWorker {
         }
     }
 
-    async fn retransmit(&mut self)-> io::Result<()> {
-        // HACK: Fixed retransmission timer for now...
-        self.rto_timeout = Instant::now() + Duration::from_millis(500);
+    async fn retransmit(&mut self) -> io::Result<()> {
         eprintln!("tcp retransmit");
 
         // Get the current ack number and window size.
@@ -406,22 +403,26 @@ impl WgTcpWorker {
 
         // Lock the txbuffer while sending packets.
         let txlock = self.txbuf.lock().await;
-        let mut mask = TCP_F_ACK;
 
-        // Send the first packet.
-        let mut offset = if self.txstate.is_set(TCP_F_RST) {
-            self.send_tcp(TCP_F_RST, txlock.seq(0), ack, window, Vec::new()).await?
+        // Send special stateful packets.
+        if self.txstate.is_set(TCP_F_RST) {
+            self.send_tcp(TCP_F_RST, txlock.seq(0), ack, window, Vec::new()).await?;
+            return Ok(());
         } else if self.txstate.is_set(TCP_F_SYN) {
-            self.send_tcp(TCP_F_SYN, txlock.seq(0), ack, window, Vec::new()).await?
-        } else {
-            if txlock.len() <= TCP_MAX_SEGSIZE {
-                mask |= TCP_F_FIN;
-            }
-            self.send_tcp(self.txstate.get() & mask, txlock.seq(0), ack, window, txlock.peek(0)).await?
-        };
+            let isn = txlock.seq(u32::MAX as usize);
+            self.send_tcp(TCP_F_SYN, isn, ack, window, Vec::new()).await?;
+            self.timers.send(isn, 1);
+            return Ok(());
+        } else if txlock.len() == 0 {
+            let mask = TCP_F_ACK | TCP_F_FIN;
+            self.send_tcp(self.txstate.get() & mask, txlock.seq(0), ack, window, Vec::new()).await?;
+            return Ok(());
+        }
 
         // Send as many additional packets as the window allows.
-        while (offset > 0) && (offset < self.txwindow) && (offset < txlock.len()) {
+        let mut mask = TCP_F_ACK;
+        let mut offset: usize = 0;
+        while (offset < self.txwindow) && (offset < txlock.len()) {
             if txlock.len() < (offset + TCP_MAX_SEGSIZE) {
                 mask |= TCP_F_FIN;
             }
@@ -433,6 +434,7 @@ impl WgTcpWorker {
             offset += tx;
         }
 
+        self.timers.send(txlock.seq(0), offset);
         Ok(())
     }
 
@@ -443,7 +445,7 @@ impl WgTcpWorker {
                 Some(buf) = self.rxchannel.recv() => {
                     self.recv_pkt(buf.as_slice()).await;
                 }
-                _ = sleep_until(self.rto_timeout) => {
+                _ = self.timers.timeout() => {
                     self.retransmit().await?;
                 }
             }
@@ -501,9 +503,7 @@ impl WgTcpStream {
             rxstate: WgTcpState::new(TCP_F_SYN),
 
             // Retransmission timers
-            rto_timeout: Instant::now(),
-            rto_srtt: None,
-            rto_rttvar: None,
+            timers: WgTcpTimers::new(seqno.wrapping_sub(1)),
 
             // packet send/receive channels.
             txchannel: channel.clone(),
