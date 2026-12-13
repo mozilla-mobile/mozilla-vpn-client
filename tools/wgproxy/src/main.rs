@@ -3,7 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 pub use crate::wgtunnel::*;
-pub use crate::wgtcp::*;
+pub use crate::wgsockets::WgTcpStream;
 pub use crate::wgpcap::*;
 
 use std::io;
@@ -16,10 +16,8 @@ use clap::{Parser};
 use regex::Regex;
 use tokio::net;
 
-mod wgdispatch;
+mod wgsockets;
 mod wgtunnel;
-mod wgtcp;
-mod wgtcptimers;
 mod wgpcap;
 
 #[derive(Clone)]

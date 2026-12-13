@@ -5,7 +5,7 @@
 use std::num::Wrapping;
 use tokio::time::{sleep_until, Duration, Instant, Sleep};
 
-use crate::wgtcp::*;
+use super::wgtcp::*;
 
 // Algorithm constants from RFC 6298
 const TCP_RTO_ALPHA: u32 = 8;
@@ -49,7 +49,7 @@ impl WgTcpTimestamp {
     }
 }
 
-pub struct WgTcpTimers {
+pub(super) struct WgTcpTimers {
     latest: WgTcpSeqno,
     timestamps: Vec<WgTcpTimestamp>,
 
