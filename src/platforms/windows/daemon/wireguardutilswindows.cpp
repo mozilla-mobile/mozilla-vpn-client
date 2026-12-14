@@ -454,7 +454,7 @@ QList<WireguardUtils::PeerStatus> WireguardUtilsWindows::getPeerStatus() {
     return {};
   }
   DWORD bufferSize = 2048;
-  auto buffer = std::array<uint8_t, 2048>{};
+  QByteArray buffer(bufferSize, Qt::Uninitialized);
 
   // The handshake time is reported with an epoch date of 1601-01-01. We will
   // need to convert that into a UNIX timestamp, which uses 1970-01-01.
@@ -466,11 +466,12 @@ QList<WireguardUtils::PeerStatus> WireguardUtilsWindows::getPeerStatus() {
   }
 
   bool ok = m_wireguard_api->GetConfiguration(
-      m_adapter, (WIREGUARD_INTERFACE*)&buffer, &bufferSize);
-  if (!ok) {
+      m_adapter, (WIREGUARD_INTERFACE*)buffer.data(), &bufferSize);
+  if (!ok || (bufferSize < sizeof(WIREGUARD_INTERFACE))) {
     return {};
   }
-  QList<PeerStatus> peerList;
+  buffer.truncate(bufferSize);
+
   /**
    * The data we get from GetConfiguration is as follows:
    * WIREGUARD_INTERFACE -> has N .peerCounts
@@ -482,24 +483,22 @@ QList<WireguardUtils::PeerStatus> WireguardUtilsWindows::getPeerStatus() {
    * ....
    *
    */
-  auto iFaceConfig = (WIREGUARD_INTERFACE*)&buffer.at(0);
-  int peerCount = iFaceConfig->PeersCount;
-  int index = 0 + sizeof(WIREGUARD_INTERFACE);
-  do {
-    if (index > (int)bufferSize) {
-      // SOMETHING IS OFF!
-      Q_ASSERT(false);
-      return {};
+  QList<PeerStatus> peerList;
+  auto *iFaceConfig = (const WIREGUARD_INTERFACE*)buffer.constData();
+  qsizetype offset = sizeof(WIREGUARD_INTERFACE);
+  for (DWORD i = 0; i < iFaceConfig->PeersCount; i++) {
+    if (offset + sizeof(WIREGUARD_PEER) > buffer.length()) {
+      break;
     }
+
     // Pray this is a peer.
-    auto peer = (WIREGUARD_PEER*)&buffer.at(index);
+    auto *peer = (const WIREGUARD_PEER*)(buffer.constData() + offset);
     if (peer->PersistentKeepalive == WG_KEEPALIVE_PERIOD &&
         (peer->Flags & WIREGUARD_PEER_HAS_PUBLIC_KEY)) {
       // The peer seems to be okay so
       // Fill in Data
-      auto b64_key =
-          QByteArray::fromRawData((const char*)peer->PublicKey, 32).toBase64();
-      auto status = PeerStatus{QString(b64_key)};
+      QByteArray key((const char*)peer->PublicKey, 32);
+      auto status = PeerStatus{QString(key.toBase64())};
 
       // The handshake timestamp uses a time interval of 100ns per tick.
       status.m_handshake = (peer->LastHandshake / 10000) - epochdiff;
@@ -509,9 +508,10 @@ QList<WireguardUtils::PeerStatus> WireguardUtilsWindows::getPeerStatus() {
     }
 
     // Calculate the next index.
-    index = index + sizeof(WIREGUARD_PEER) +
-            sizeof(WIREGUARD_ALLOWED_IP) * peer->AllowedIPsCount;
-  } while (peerList.count() < peerCount);
+    offset += sizeof(WIREGUARD_PEER);
+    offset += sizeof(WIREGUARD_ALLOWED_IP) * peer->AllowedIPsCount;
+  }
+
   return peerList;
 }
 
