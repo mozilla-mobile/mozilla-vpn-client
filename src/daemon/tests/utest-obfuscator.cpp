@@ -10,7 +10,10 @@
 #include <QString>
 #include <QtTest/QtTest>
 
-#include "curve25519.h"
+#ifdef Q_OS_WIN
+# include <Windows.h>
+# include <processthreadsapi.h>
+#endif
 
 void TestObfuscator::activate() {
   InterfaceConfig config = exampleConfig();
@@ -141,7 +144,14 @@ void TestObfuscator::crash() {
   QVERIFY(m_failureEvents.isEmpty());
 
   // Kill the obfuscator with a SIGSEGV
+#ifdef Q_OS_WIN
+  HANDLE h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_TERMINATE, FALSE,
+                         obfuscator()->processId());
+  TerminateProcess(h, 123);
+#else
   kill((pid_t)obfuscator()->processId(), SIGSEGV);
+#endif
+
   QTRY_VERIFY_WITH_TIMEOUT(!m_failureEvents.isEmpty(), 5000);
   QCOMPARE(m_failureEvents.takeFirst(), DaemonError::ERROR_OBFUSCATOR_CRASHED);
 }
