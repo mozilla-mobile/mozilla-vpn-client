@@ -2,6 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+#ifndef UTEST_SWITCH_H
+#define UTEST_SWITCH_H
+
 #include <QObject>
 
 #include "testdaemon.h"
@@ -17,3 +20,5 @@ class TestSwitch : public TestDaemon {
  private:
   InterfaceConfig m_config;
 };
+
+#endif  // UTEST_SWITCH_H
