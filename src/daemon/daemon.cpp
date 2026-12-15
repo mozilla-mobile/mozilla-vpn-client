@@ -33,6 +33,10 @@ Daemon::Daemon(QObject* parent) : QObject(parent) {
 
   m_handshakeTimer.setSingleShot(true);
   connect(&m_handshakeTimer, &QTimer::timeout, this, &Daemon::checkHandshake);
+
+  // Garbage collect the obfuscator on activation failure.
+  connect(this, &Daemon::activationFailure, this,
+          [this]() { m_obfuscator.reset(nullptr); });
 }
 
 Daemon::~Daemon() {
@@ -154,8 +158,6 @@ bool Daemon::activate(const InterfaceConfig& config) {
       logger.error() << "Obfuscation is not supported on this platform";
       return false;
     }
-    connect(this, &Daemon::activationFailure, this,
-            [this]() { m_obfuscator.reset(nullptr); });
     connect(m_obfuscator.get(), &Obfuscator::backendFailure, this,
             &Daemon::backendFailure);
 
@@ -311,6 +313,7 @@ bool Daemon::switchServer(const InterfaceConfig& config) {
     if (!obfuscator->start()) {
       logger.error() << "Failed to start obfuscator on switch"
                      << config.m_obfuscationMethod;
+      obfuscator->deleteLater();
       return false;
     }
     peerConfig.m_serverIpv4AddrIn = "127.0.0.1";
@@ -322,6 +325,8 @@ bool Daemon::switchServer(const InterfaceConfig& config) {
     // While alive, it keeps relaying server packets to WireGuard, and WireGuard
     // roaming would move the peer endpoint back to the old obfuscator's port.
     m_obfuscator.reset(obfuscator);
+    connect(m_obfuscator.get(), &Obfuscator::backendFailure, this,
+            &Daemon::backendFailure);
   }
 
   // Activate the new peer and its routes.
