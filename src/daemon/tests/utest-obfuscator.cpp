@@ -4,15 +4,15 @@
 
 #include "utest-obfuscator.h"
 
-#include <signal.h>
-#include <sys/types.h>
-
 #include <QString>
 #include <QtTest/QtTest>
 
 #ifdef Q_OS_WIN
 # include <Windows.h>
 # include <processthreadsapi.h>
+#else
+# include <signal.h>
+# include <sys/types.h>
 #endif
 
 void TestObfuscator::activate() {
