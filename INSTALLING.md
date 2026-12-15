@@ -97,6 +97,23 @@ echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://package
 sudo apt-get update && sudo apt-get install mozillavpn
 ```
 
+#### Migrate from the Ubuntu PPA
+
+Mozilla VPN 2.36 and later use `packages.mozilla.org`. If you installed an earlier release from `ppa:mozillacorp/mozillavpn`, remove the old PPA after configuring the Mozilla APT repository:
+
+```bash
+sudo add-apt-repository --remove ppa:mozillacorp/mozillavpn
+sudo apt-get update
+```
+
+The PPA's signing key may remain in the legacy global keyring. Check whether `/etc/apt/trusted.gpg.d/mozillacorp-ubuntu-mozillavpn.gpg` exists and belongs to the old Launchpad PPA for Mozilla, then remove that file if it is present:
+
+```bash
+sudo rm /etc/apt/trusted.gpg.d/mozillacorp-ubuntu-mozillavpn.gpg
+```
+
+For a key stored elsewhere, use `apt-key list` to locate the old Launchpad PPA for Mozilla key and remove it with `sudo apt-key del <key-id>`. `apt-key` is deprecated, so prefer removing the identified keyring file when possible.
+
 #### Manual .deb download
 
 Past releases are available at [archive.mozilla.org](https://archive.mozilla.org/pub/vpn/releases/). Download the `.deb` for your release and install with:
