@@ -130,6 +130,9 @@ class ServerData final : public QObject {
   void serverChanged();
 
  private:
+  // True for single hop and for Mullvad's multihop false for native multihop.
+  bool obfuscationOnExitHop() const;
+
   bool settingsChanged();
   const Server& entryServer() const;
   const Server& exitServer() const;

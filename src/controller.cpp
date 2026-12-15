@@ -943,6 +943,10 @@ Controller::SplitTunnelSupport Controller::splitTunnelSupport() const {
   }
 }
 
+bool Controller::multihopSupported() const {
+  return m_impl && m_impl->multihopSupported();
+}
+
 bool Controller::obfuscationSupported() const {
   return !m_obfuscationForcedUnsupported &&
          (!m_impl || m_impl->obfuscationSupported());
