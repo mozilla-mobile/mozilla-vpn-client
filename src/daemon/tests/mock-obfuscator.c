@@ -6,7 +6,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <unistd.h>
+
+#ifndef _WINDOWS
+# include <unistd.h>
+#endif
 
 int main(int argc, char* argv[]) {
   fprintf(stderr, "Mock obfuscator arguments:");
@@ -41,6 +44,10 @@ int main(int argc, char* argv[]) {
   }
 
   // Wait for a termination signal.
+#ifndef _WINDOWS
   pause();
+#else
+  system("pause");
+#endif
   return 0;
 }
