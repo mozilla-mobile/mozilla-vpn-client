@@ -71,8 +71,8 @@ static void wgLog(const char* msg) {
                                            encoding:NSUTF8StringEncoding];
   auto match = [regex firstMatchInString:text
                                  options:NSMatchingAnchored
-                                   range:NSMakeRange(0, length)];
-  if (match.range.length != NSNotFound) {
+                                   range:NSMakeRange(0, text.length)];
+  if (match.range.location != NSNotFound) {
     [text deleteCharactersInRange:match.range];
   }
   

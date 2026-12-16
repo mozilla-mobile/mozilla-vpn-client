@@ -61,18 +61,6 @@ static void restoreSnapshot(SCDynamicStoreRef store, NSDictionary* snapshot) {
   }];
 }
 
-static NSArray<NSString*>* parseServers(int argc, char* argv[]) {
-  // The DNS server addresses should remain as the positional arguments.
-  NSMutableArray* dnsAddrList = [NSMutableArray arrayWithCapacity:argc];
-  for (int i = 0; i < argc; i++) {
-    NSString* addr = [[NSString alloc] initWithBytes:argv[i]
-                                              length:strlen(argv[i])
-                                            encoding:NSUTF8StringEncoding];
-    [dnsAddrList addObject:addr];
-  }
-  return [NSArray arrayWithArray:dnsAddrList];
-}
-
 static NSDictionary* parseConfig(int argc, char* argv[]) {
   NSMutableDictionary* dict = [NSMutableDictionary new];
   [dict setObject:@"lan" forKey:(__bridge NSString*)kSCPropNetDNSDomainName];
@@ -135,7 +123,7 @@ static NSDictionary* takeSnapshot(SCDynamicStoreRef store) {
   CFStringRef filter = CFSTR("Setup:/Network/Service/[0-9A-Fa-f-]+");
   CFArrayRef keys = SCDynamicStoreCopyKeyList(store, filter);
   if (!keys) {
-    fprintf(stderr, "Unble to enumerate network services\n");
+    fprintf(stderr, "Unable to enumerate network services\n");
     return [NSDictionary new];
   }
 
