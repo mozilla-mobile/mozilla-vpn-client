@@ -484,7 +484,7 @@ QList<WireguardUtils::PeerStatus> WireguardUtilsWindows::getPeerStatus() {
    *
    */
   QList<PeerStatus> peerList;
-  auto *iFaceConfig = (const WIREGUARD_INTERFACE*)buffer.constData();
+  auto iFaceConfig = (const WIREGUARD_INTERFACE*)buffer.constData();
   qsizetype offset = sizeof(WIREGUARD_INTERFACE);
   for (DWORD i = 0; i < iFaceConfig->PeersCount; i++) {
     if (offset + sizeof(WIREGUARD_PEER) > buffer.length()) {
@@ -492,7 +492,7 @@ QList<WireguardUtils::PeerStatus> WireguardUtilsWindows::getPeerStatus() {
     }
 
     // Pray this is a peer.
-    auto *peer = (const WIREGUARD_PEER*)(buffer.constData() + offset);
+    auto peer = (const WIREGUARD_PEER*)(buffer.constData() + offset);
     if (peer->PersistentKeepalive == WG_KEEPALIVE_PERIOD &&
         (peer->Flags & WIREGUARD_PEER_HAS_PUBLIC_KEY)) {
       // The peer seems to be okay so
