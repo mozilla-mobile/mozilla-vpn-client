@@ -98,7 +98,7 @@ describe('Message addon popover conditions:', function() {
        async () => {
          // go to messages screen (dismisses the addon), go back to home screen
          await vpn.waitForQueryAndClick(queries.navBar.MESSAGES.visible());
-         await vpn.waitForQuery(queries.screenMessaging.SCREEN.visible());
+         await vpn.waitForQuery(queries.screenMessaging.SCREEN.ready());
          await vpn.waitForQueryAndClick(queries.navBar.HOME.visible());
          await vpn.waitForQuery(queries.screenHome.SCREEN.visible());
          await vpn.waitForQuery(
@@ -111,7 +111,7 @@ describe('Message addon popover conditions:', function() {
 
          // go to messages screen (dismisses the addon), go back to home screen
          await vpn.waitForQueryAndClick(queries.navBar.MESSAGES.visible());
-         await vpn.waitForQuery(queries.screenMessaging.SCREEN.visible());
+         await vpn.waitForQuery(queries.screenMessaging.SCREEN.ready());
          await vpn.waitForQueryAndClick(queries.navBar.HOME.visible());
          await vpn.waitForQuery(queries.screenHome.SCREEN.visible());
          await vpn.waitForQuery(
@@ -122,7 +122,7 @@ describe('Message addon popover conditions:', function() {
       // go to messages screen (dismisses the addon), reset timer, go back to
       // home screen
       await vpn.waitForQueryAndClick(queries.navBar.MESSAGES.visible());
-      await vpn.waitForQuery(queries.screenMessaging.SCREEN.visible());
+      await vpn.waitForQuery(queries.screenMessaging.SCREEN.ready());
       await setLastAddonPopoverToFourDaysAgo();
       await vpn.waitForQueryAndClick(queries.navBar.HOME.visible());
       await vpn.waitForQuery(queries.screenHome.SCREEN.visible());
@@ -137,7 +137,7 @@ describe('Message addon popover conditions:', function() {
 
       // go to messages screen (dismisses the addon), go back to home screen
       await vpn.waitForQueryAndClick(queries.navBar.MESSAGES.visible());
-      await vpn.waitForQuery(queries.screenMessaging.SCREEN.visible());
+      await vpn.waitForQuery(queries.screenMessaging.SCREEN.ready());
 
       // update the last time to one that allows it to be shown, as it runs once
       // every 30 seconds
@@ -219,7 +219,7 @@ describe('Message addon popover conditions:', function() {
       await vpn.waitForQuery(
           queries.screenMessageAddonPopover.POPOVER.visible());
       await vpn.waitForQueryAndClick(queries.navBar.MESSAGES.visible());
-      await vpn.waitForQuery(queries.screenMessaging.SCREEN.visible());
+      await vpn.waitForQuery(queries.screenMessaging.SCREEN.ready());
       await vpn.waitForQuery(
           queries.screenMessageAddonPopover.POPOVER.hidden());
     });
@@ -237,7 +237,7 @@ describe('Message addon popover conditions:', function() {
        async () => {
          await vpn.waitForQueryAndClick(
              queries.screenMessageAddonPopover.POPOVER.visible());
-         await vpn.waitForQuery(queries.screenMessaging.SCREEN.visible());
+         await vpn.waitForQuery(queries.screenMessaging.SCREEN.ready());
          await vpn.waitForQuery(
              queries.screenMessaging.messageItem('message_promo').visible());
          const highlight = await vpn.getQueryProperty(
@@ -275,7 +275,7 @@ describe('Message addon popover conditions:', function() {
        async () => {
          await vpn.waitForQueryAndClick(
              queries.screenMessageAddonPopover.POPOVER.visible());
-         await vpn.waitForQuery(queries.screenMessaging.SCREEN.visible());
+         await vpn.waitForQuery(queries.screenMessaging.SCREEN.ready());
          await vpn.waitForQuery(
              queries.screenMessaging.messageItem('message_promo_a').visible());
          const highlightA = await vpn.getQueryProperty(

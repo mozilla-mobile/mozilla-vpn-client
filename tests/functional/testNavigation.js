@@ -75,13 +75,13 @@ describe('Navigation bar', async function() {
 
     it('Clicking the Messages button opens messaging screen', async () => {
       await vpn.waitForQueryAndClick(queries.navBar.MESSAGES.visible());
-      await vpn.waitForQuery(queries.screenMessaging.SCREEN.visible());
+      await vpn.waitForQuery(queries.screenMessaging.SCREEN.ready());
     });
 
 
     it('Clicking the Home button opens home screen', async () => {
       await vpn.waitForQueryAndClick(queries.navBar.MESSAGES.visible());
-      await vpn.waitForQuery(queries.screenMessaging.SCREEN.visible());
+      await vpn.waitForQuery(queries.screenMessaging.SCREEN.ready());
 
       await vpn.waitForQueryAndClick(queries.navBar.HOME.visible());
       await vpn.waitForQuery(queries.screenHome.CONTROLLER_TITLE.visible());
