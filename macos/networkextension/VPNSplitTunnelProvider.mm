@@ -175,7 +175,7 @@
   }
 
   // If the DNS manager exists - send it an update message.
-  if (self.dnsManager) {
+  if ((self.dnsManager != nil) && (self.dnsManager.running)) {
     [args replaceObjectAtIndex:0 withObject:@"update"];
     NSString* message = [args componentsJoinedByString:@" "];
     NSMutableData* payload = [NSMutableData data];
