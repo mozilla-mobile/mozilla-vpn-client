@@ -24,7 +24,7 @@ extern "C" {
   // The wireguard tunnel provided by boringtun.
   struct wireguard_tunnel*  m_wireguard;
 
-  CFRunLoopTimerRef         m_timer;
+  NSTimer*                  m_timer;
   struct timespec           m_lastHandshake;
   struct timespec           m_handshakeTimeout;
   NSThread*                 m_worker;
@@ -32,11 +32,6 @@ extern "C" {
 
   // The completion handler to run on initial handshake or timeout. 
   void (^m_completionHandler)(NSError *error);
-}
-
-static void wgTimerCallback(CFRunLoopTimerRef t, void *info) {
-  WireguardPeer* peer = (__bridge WireguardPeer*)info;
-  [peer handleTimer];
 }
 
 - (id) initWithOptions:(WgConfig*) options {
@@ -106,10 +101,12 @@ static void wgTimerCallback(CFRunLoopTimerRef t, void *info) {
   m_completionHandler = completionHandler;
 
   // Start the timer.
-  CFRunLoopTimerContext timerContext = { .info = (__bridge void *)self };
-  m_timer = CFRunLoopTimerCreate(kCFAllocatorDefault, 0, 0.1, 0, 0,
-                                 wgTimerCallback, &timerContext);
-  CFRunLoopAddTimer(CFRunLoopGetMain(), m_timer, kCFRunLoopDefaultMode);
+  m_timer = [NSTimer timerWithTimeInterval:0.1
+                                    target:self
+                                  selector:@selector(handleTimer:)
+                                  userInfo:nil
+                                   repeats:YES];
+  [[NSRunLoop mainRunLoop] addTimer:m_timer forMode:NSDefaultRunLoopMode];
 
   // Start the socket worker
   [m_worker start];
@@ -182,8 +179,7 @@ static void wgTimerCallback(CFRunLoopTimerRef t, void *info) {
   [m_worker cancel];
 
   if (m_timer) {
-    CFRunLoopRemoveTimer(CFRunLoopGetMain(), m_timer, kCFRunLoopDefaultMode);
-    CFRelease(m_timer);
+    [m_timer invalidate];
     m_timer = nil;
   }
 
@@ -220,7 +216,7 @@ static void wgTimerCallback(CFRunLoopTimerRef t, void *info) {
   [self handleWireguard:result withBuffer:ciphertext];
 }
 
-- (void) handleTimer {
+- (void) handleTimer:(NSTimer*)timer {
   // Check for a handshake timeout.
   if (m_handshakeTimeout.tv_sec && m_handshakeTimeout.tv_nsec) {
     struct timespec now;
