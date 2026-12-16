@@ -49,6 +49,8 @@ struct CommonArgs {
 enum Obfuscator {
     /// Tunnel WireGuard UDP through a TCP stream.
     UdpOverTcp,
+    /// Wrap WireGuard UDP in Shadowsocks (AEAD 2017, AES-256-GCM).
+    Shadowsocks,
     /// Obfuscate WireGuard UDP with Lightweight Obfuscation (LWO).
     Lwo {
         /// Server WireGuard public key (base64). Required by LWO.
@@ -115,6 +117,18 @@ fn main() -> ExitCode {
     let cfg = match cli.obfuscator {
         Obfuscator::UdpOverTcp => Config {
             method: ObfuscationMethod::UdpOverTcp,
+            public_key: None,
+            server_ipv4,
+            server_ipv6,
+            server_port: port,
+            listen_port: listen_port.unwrap_or(0),
+            server_public_key: None,
+            lwo_version: LwoVersion::V1,
+            #[cfg(target_os = "linux")]
+            fwmark,
+        },
+        Obfuscator::Shadowsocks => Config {
+            method: ObfuscationMethod::Shadowsocks,
             public_key: None,
             server_ipv4,
             server_ipv6,
