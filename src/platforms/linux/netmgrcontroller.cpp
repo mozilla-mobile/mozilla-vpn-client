@@ -401,6 +401,9 @@ void NetmgrController::activate(const InterfaceConfig& config,
     m_obfuscator = std::move(obfuscator);
   }
 
+  // The key may have been regenerated since initialize().
+  m_wireguard.insert("private-key", config.m_privateKey);
+
   NetmgrDataList peers(wgPeer(peerConfig));
   m_ipv4config.insert("route-data", ipv4routes);
   m_ipv6config.insert("route-data", ipv6routes);
