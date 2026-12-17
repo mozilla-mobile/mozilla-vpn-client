@@ -13,6 +13,7 @@
 
 #include <QFileInfo>
 
+#include "daemon/mtu.h"
 #include "leakdetector.h"
 #include "logger.h"
 #include "platforms/windows/windowscommons.h"
@@ -310,6 +311,10 @@ bool WireguardUtilsWindows::addInterface(const InterfaceConfig& config) {
   m_wireguard_api->GetAdapterLUID(wireguard_adapter, &luid);
   m_luid = luid.Value;
 
+  const ULONG mtu = Mtu::interfaceMtu(config);
+  logger.debug() << "Setting MTU to" << mtu;
+  setInterfaceMtu(luid, AF_INET, mtu);
+  setInterfaceMtu(luid, AF_INET6, mtu);
   m_routeMonitor = new WindowsRouteMonitor(luid.Value, this);
   auto destroyRouteMonitorOnFailure =
       qScopeGuard([this]() { m_routeMonitor->deleteLater(); });
@@ -344,6 +349,33 @@ bool WireguardUtilsWindows::addInterface(const InterfaceConfig& config) {
   return true;
 }
 
+bool WireguardUtilsWindows::setInterfaceMtu(NET_LUID luid,
+                                            ADDRESS_FAMILY family, ULONG mtu) {
+  MIB_IPINTERFACE_ROW row;
+  InitializeIpInterfaceEntry(&row);
+  row.Family = family;
+  row.InterfaceLuid = luid;
+
+  DWORD result = GetIpInterfaceEntry(&row);
+  if (result != NO_ERROR) {
+    logger.error() << "GetIpInterfaceEntry failed:" << result;
+    return false;
+  }
+
+  row.NlMtu = mtu;
+  // Quirk: for IPv4, SitePrefixLength comes back invalid from Get and must be
+  // reset before Set, otherwise SetIpInterfaceEntry fails.
+  if (family == AF_INET) {
+    row.SitePrefixLength = 0;
+  }
+
+  result = SetIpInterfaceEntry(&row);
+  if (result != NO_ERROR) {
+    logger.error() << "SetIpInterfaceEntry (MTU) failed:" << result;
+    return false;
+  }
+  return true;
+}
 /**
  * Turns down the Adapter and Deletes the Interface
  */
