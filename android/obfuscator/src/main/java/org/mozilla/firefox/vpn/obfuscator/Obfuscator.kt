@@ -102,19 +102,19 @@ class Obfuscator private constructor(
             Native.load("obfuscators", Lib::class.java)
         }
 
-        // Avoid log callback being collected by GC
         @Volatile
-        private var logCallback: LogCallback? = null
+        private var logHandler: LogHandler? = null
 
-        // Install the log handler
-        fun setLogHandler(handler: LogHandler) {
-            val cb = object : LogCallback {
-                override fun invoke(level: Int, message: Pointer) {
-                    handler.onLog(level, message.getString(0))
-                }
+        // Rust keeps this pointer forever, it should not be replaced
+        private val LOG_CALLBACK = object : LogCallback {
+            override fun invoke(level: Int, message: Pointer) {
+                logHandler?.onLog(level, message.getString(0))
             }
-            logCallback = cb
-            LIB.obfuscators_set_log_handler(cb)
+        }
+
+        fun setLogHandler(handler: LogHandler) {
+            logHandler = handler
+            LIB.obfuscators_set_log_handler(LOG_CALLBACK)
         }
 
         // Run the obfuscator, returns null on failure
