@@ -25,6 +25,8 @@
 - (void)stopProxyWithReason:(NEProviderStopReason)reason
           completionHandler:(void (^)(void))completionHandler;
 
+- (void)updateProxyConfiguration;
+
 - (BOOL)handleNewFlow:(NEAppProxyFlow *)flow;
 
 - (BOOL)matchExcludedFlow:(NEAppProxyFlow *)flow;
@@ -308,6 +310,12 @@
           return;
         }
 
+        // Monitor the peer for unrecoverable errors.
+        [weakSelf.wireguard.peer addObserver:weakSelf
+                                  forKeyPath:@"socketError"
+                                     options:NSKeyValueObservingOptionNew
+                                     context:nil];
+
         // Configure the routes into the tunnel.
         [weakSelf.wireguard setRoutes:weakSelf.config.routes];
 
@@ -319,7 +327,7 @@
         // Register a KVO observer to switch servers upon configuration change.
         [weakSelf addObserver:weakSelf
                    forKeyPath:@"protocolConfiguration"
-                      options:NSKeyValueObservingOptionOld | NSKeyValueObservingOptionNew
+                      options:0
                       context:nil];
 
         // Success
@@ -353,10 +361,15 @@
                       ofObject:(id)object
                         change:(NSDictionary *)change
                        context:(void *)context {
-  // The only thing we should be observing is the protocolConfiguration
-  if (![keyPath isEqual:@"protocolConfiguration"]) {
-    return;
+  if ([keyPath isEqual:@"protocolConfiguration"]) {
+    [self updateProxyConfiguration];
   }
+  if ([keyPath isEqual:@"socketError"]) {
+    [self cancelProxyWithError:[change objectForKey:@"new"]];
+  }
+}
+
+- (void)updateProxyConfiguration {
   os_log_info(m_logger, "configuration changed");
 
   NSSet* prevExcludedApps = [NSSet setWithSet:self.config.excludedApps];
@@ -393,14 +406,8 @@
   }
 
   // Check if the server identitiy changed. Do nothing if no changes.
-  NETunnelProviderProtocol* old = [change objectForKey:@"old"];
-  if (old && [old isKindOfClass:NETunnelProviderProtocol.class]) {
-    NSString* oldPubKey = [old.providerConfiguration objectForKey:@"serverPublicKey"];
-    if (oldPubKey && [oldPubKey isKindOfClass:NSString.class]) {
-      if ([oldPubKey isEqual:self.config.serverPublicKey]) {
-        return;
-      }
-    }
+  if ([self.wireguard.peer.publicKey isEqual:self.config.serverPublicKey]) {
+    return;
   }
 
   // Shutdown the old wireguard peer and start a new one.
@@ -416,7 +423,14 @@
       return;
     }
 
+    // Observe the peer for unrecoverable errors.
+    [wgPeer addObserver:self
+             forKeyPath:@"socketError"
+                options:NSKeyValueObservingOptionNew
+                context:nil];
+
     // Terminate the old peer and replace it with the new one.
+    [self.wireguard.peer removeObserver:self forKeyPath:@"socketError"];
     [self.wireguard.peer stopWithReason:NEProviderStopReasonSuperceded];
     self.wireguard.peer = wgPeer;
 

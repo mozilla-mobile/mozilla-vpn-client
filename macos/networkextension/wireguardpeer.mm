@@ -32,6 +32,7 @@ extern "C" {
 - (id) initWithOptions:(WgConfig*) options {
   self = [super init];
   self->_tunfd = -1;
+  self->_publicKey = options.serverPublicKey;
   self->m_logger = vpn_log_create(self);
 
   // Prepare the wireguard transport

@@ -363,7 +363,6 @@ static void wgLog(const char* msg) {
     close(m_rtsock);
     m_rtsock = -1;
   }
-
 }
 
 - (int)getTunfd {

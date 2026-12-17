@@ -33,6 +33,7 @@ extern "C" struct wireguard_tunnel;
 - (void)writePacket:(int)protocol withData:(NSData*)data;
 
 @property(strong, readonly, getter=getStatus) WgStatus* status;
+@property(strong, readonly) NSString* publicKey;
 @property(strong, atomic) NSDate* lastHandshake;
 @property(strong, atomic) NSError* socketError;
 @property(strong, readonly) NSObject<WgTransport>* transport;
