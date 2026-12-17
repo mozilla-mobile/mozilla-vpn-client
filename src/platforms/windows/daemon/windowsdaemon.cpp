@@ -43,8 +43,6 @@ WindowsDaemon::WindowsDaemon() : Daemon(nullptr) {
 
   connect(m_wgutils.get(), &WireguardUtils::backendFailure, this,
           &WindowsDaemon::abortBackendFailure);
-  connect(this, &WindowsDaemon::activationFailure,
-          [this]() { m_firewallManager->disableKillSwitch(); });
 }
 
 WindowsDaemon::~WindowsDaemon() {
