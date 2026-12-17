@@ -28,8 +28,6 @@ extern "C" struct wireguard_tunnel;
 
 - (void)stopWithReason:(NEProviderStopReason)reason;
 
-- (void)cancelWithError:(NSError*)error;
-
 - (void)renegotiate:(void (^)(NSError* error))completionHandler;
 
 - (void)writePacket:(int)protocol withData:(NSData*)data;

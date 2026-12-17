@@ -174,21 +174,21 @@ extern "C" {
 }
 
 - (void) stopWithReason:(NEProviderStopReason)reason {
-  [self cancelWithError:vpnProviderError(reason)];
-}
-
-- (void) cancelWithError:(NSError*)error {
-  [m_worker cancel];
-  [self.transport shutdown];
-
-  if (m_timer) {
-    [m_timer invalidate];
+  // Stop the timer - this should be done from the main thread to ensure
+  // the run loop source is removed.
+  if (m_timer) {       
+    auto op = [[NSInvocationOperation alloc] initWithTarget:m_timer
+                                                   selector:@selector(invalidate)
+                                                     object:nil];
+    [[NSOperationQueue mainQueue] addOperation:op];
     m_timer = nil;
   }
 
-  if (error != nil) {
-    self.socketError = error;
-  }
+  // Terminate the worker thread
+  [m_worker cancel];
+  [self.transport shutdown];
+
+  self.socketError = vpnProviderError(reason);
 }
 
 - (void) renegotiate:(void (^)(NSError *error)) completionHandler {
