@@ -91,4 +91,6 @@ Controller::SplitTunnelSupport Controller::splitTunnelSupport() const {
 
 void Controller::forceSplitTunnelSupport(SplitTunnelSupport) {}
 
+bool Controller::multihopSupported() const { return false; }
+
 bool Controller::obfuscationSupported() const { return true; }
