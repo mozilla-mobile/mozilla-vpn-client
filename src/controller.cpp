@@ -617,6 +617,18 @@ auto Controller::setupConfigs(
   m_serverData.setEntryServerPublicKey(entryPublicKey);
   m_serverData.setExitServerPublicKey(exitServer.publicKey());
 
+  // Obfuscation runs on the first hop: the multihop entry, if any.
+  const InterfaceConfig& obfuscatedHop =
+      returnList.isEmpty() ? exitConfig : returnList.first();
+  if (obfuscatedHop.m_obfuscationMethod ==
+      Server::ObfuscationMethod::Shadowsocks) {
+    m_serverData.setShadowsocksEndpoint(obfuscatedHop.m_serverIpv4AddrIn,
+                                        obfuscatedHop.m_serverIpv6AddrIn,
+                                        obfuscatedHop.m_serverPort);
+  } else {
+    m_serverData.setShadowsocksEndpoint(QString(), QString(), 0);
+  }
+
   returnList.append(exitConfig);
   return returnList;
 }
