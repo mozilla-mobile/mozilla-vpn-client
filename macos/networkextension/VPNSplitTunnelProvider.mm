@@ -25,6 +25,8 @@
 - (void)stopProxyWithReason:(NEProviderStopReason)reason
           completionHandler:(void (^)(void))completionHandler;
 
+- (void)connectProxyWithCompletionHandler:(void (^)(NSError *))completionHandler;
+
 - (void)updateProxyConfiguration;
 
 - (BOOL)handleNewFlow:(NEAppProxyFlow *)flow;
@@ -45,6 +47,8 @@
   std::atomic_uint64_t m_handledTcpFlows;
   std::atomic_uint64_t m_handledUdpFlows;
   std::atomic_uint64_t m_handledUnknown;
+
+  bool m_kvoSetup;
 
   os_log_t m_logger;
 }
@@ -294,46 +298,58 @@
 
   self.settings.excludedNetworkRules = excludeRules;
 
-  // Configure the settings.
-  __unsafe_unretained VPNSplitTunnelProvider* weakSelf = self;
+  // Capture a weak reference to avoid a retain cycle during activation.
+  __weak VPNSplitTunnelProvider* weakSelf = self;
   [self setTunnelNetworkSettings: self.settings
                completionHandler:^(NSError* error){
     if (error != nil) {
-      os_log_error(weakSelf->m_logger, "settings error: %{public}@", error);
       completionHandler(error);
-    } else {
-      os_log_info(weakSelf->m_logger, "settings applied");
-      [weakSelf.wireguard startTunnelWithOptions:weakSelf.config
-                               completionHandler:^(NSError* wgError){
-        if (wgError != nil) {
-          completionHandler(wgError);
-          return;
-        }
-
-        // Monitor the peer for unrecoverable errors.
-        [weakSelf.wireguard.peer addObserver:weakSelf
-                                  forKeyPath:@"socketError"
-                                     options:NSKeyValueObservingOptionNew
-                                     context:nil];
-
-        // Configure the routes into the tunnel.
-        [weakSelf.wireguard setRoutes:weakSelf.config.routes];
-
-        // Start the DNS manager, if configured.
-        if (weakSelf.config.dnsSettings) {
-          [weakSelf startDnsManager:weakSelf.config.dnsSettings];
-        }
-
-        // Register a KVO observer to switch servers upon configuration change.
-        [weakSelf addObserver:weakSelf
-                   forKeyPath:@"protocolConfiguration"
-                      options:0
-                      context:nil];
-
-        // Success
-        completionHandler(nil);
-      }];
+      return;
     }
+
+    __strong VPNSplitTunnelProvider* strongSelf = weakSelf;
+    if (!strongSelf) {
+      // This is probably impossible, but be sure to invoke the completion handler anyways.
+      completionHandler(vpnPosixError(ECANCELED, @"tunnel provider closed during activation"));
+      return;
+    }
+    [strongSelf connectProxyWithCompletionHandler:completionHandler];
+  }];
+}
+
+- (void)connectProxyWithCompletionHandler:(void (^)(NSError *error))completionHandler {
+  os_log_info(m_logger, "connecting proxy");
+  [self.wireguard startTunnelWithOptions:self.config
+                       completionHandler:^(NSError* error){
+    if (error != nil) {
+      completionHandler(error);
+      return;
+    }
+
+    // Configure the routes into the tunnel.
+    [self.wireguard setRoutes:self.config.routes];
+
+    // Start the DNS manager, if configured.
+    if (self.config.dnsSettings) {
+      [self startDnsManager:self.config.dnsSettings];
+    }
+
+    // Register a KVO observer to switch servers upon configuration change.
+    [self addObserver:self
+          forKeyPath:@"protocolConfiguration"
+              options:0
+              context:nil];
+
+    // Monitor the peer for unrecoverable errors.
+    [self.wireguard.peer addObserver:self
+                          forKeyPath:@"socketError"
+                            options:NSKeyValueObservingOptionNew
+                            context:nil];
+
+    // Success
+    self->m_kvoSetup = true;
+    os_log_info(m_logger, "proxy setup successful");
+    completionHandler(nil);
   }];
 }
 
@@ -345,8 +361,12 @@
   os_log_debug(m_logger, "handled udp flows: %lld", std::atomic_load(&m_handledUdpFlows));
   os_log_debug(m_logger, "handled unknown flows: %lld", std::atomic_load(&m_handledUnknown));
 
-  [self removeObserver:self
-            forKeyPath:@"protocolConfiguration"];
+  // Cleanup KVO observers
+  if (self->m_kvoSetup) {
+    [self removeObserver:self forKeyPath:@"protocolConfiguration"];
+    [self.wireguard.peer removeObserver:self forKeyPath:@"socketError"];
+    self->m_kvoSetup = FALSE;
+  }
 
   if (self.dnsManager) {
     [self.dnsManager terminate];
