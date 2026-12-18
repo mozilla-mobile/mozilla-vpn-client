@@ -25,7 +25,7 @@ chmod +x ${CONDA_VPN_PREFIX}/etc/conda/activate.d/ZZ-unset-cargo-hacks.sh
 echo "Downloading x-win..."
 
 # Fetch vsdownload.py from the msvc-wine repository.
-XWIN_TAG="0.7.0"
+XWIN_TAG="0.10.0"
 XWIN_URL="https://github.com/Jake-Shadle/xwin/releases/download/${XWIN_TAG}/xwin-${XWIN_TAG}-x86_64-unknown-linux-musl.tar.gz"
 curl -sSL $XWIN_URL -o xwin.tar.gz
 tar xf xwin.tar.gz
