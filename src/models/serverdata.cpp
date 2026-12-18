@@ -47,6 +47,9 @@ ServerData& ServerData::operator=(const ServerData& other) {
   m_previousExitCityName = other.m_previousExitCityName;
   m_exitServerPublicKey = other.m_exitServerPublicKey;
   m_entryServerPublicKey = other.m_entryServerPublicKey;
+  m_shadowsocksIpv4Address = other.m_shadowsocksIpv4Address;
+  m_shadowsocksIpv6Address = other.m_shadowsocksIpv6Address;
+  m_shadowsocksPort = other.m_shadowsocksPort;
 
   return *this;
 }
@@ -336,6 +339,18 @@ void ServerData::setEntryServerPublicKey(const QString& publicKey) {
 void ServerData::setExitServerPublicKey(const QString& publicKey) {
   logger.debug() << "Set exit-server public key:" << logger.keys(publicKey);
   m_exitServerPublicKey = publicKey;
+  emit serverChanged();
+}
+
+void ServerData::setShadowsocksEndpoint(const QString& ipv4Address,
+                                        const QString& ipv6Address, uint port) {
+  if (m_shadowsocksIpv4Address == ipv4Address &&
+      m_shadowsocksIpv6Address == ipv6Address && m_shadowsocksPort == port) {
+    return;
+  }
+  m_shadowsocksIpv4Address = ipv4Address;
+  m_shadowsocksIpv6Address = ipv6Address;
+  m_shadowsocksPort = port;
   emit serverChanged();
 }
 
