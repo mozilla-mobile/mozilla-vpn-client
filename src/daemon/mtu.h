@@ -20,7 +20,6 @@ constexpr uint32_t SHADOWSOCKS_IPV6_OVERHEAD = 67;
 
 inline uint32_t obfuscationOverhead(const InterfaceConfig& config) {
   switch (config.m_obfuscationMethod) {
-    return 0;
     case Server::ObfuscationMethod::UdpOverTcp:
       return UDP_OVER_TCP_OVERHEAD;
     case Server::ObfuscationMethod::Shadowsocks:
