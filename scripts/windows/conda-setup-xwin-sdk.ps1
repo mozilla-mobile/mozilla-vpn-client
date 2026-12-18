@@ -33,6 +33,9 @@ xwin --accept-license --manifest-version $MSVC_MANIFEST splat --include-debug-sy
 Write-Output("Downloading Microsoft.VisualStudio.Component.VC.Redist.MSM")
 python "$PSScriptRoot\fetch-vsix-package.py" --manifest-version $MSVC_MANIFEST --output "$conda_folder\xwin" Microsoft.VisualStudio.Component.VC.Redist.MSM
 
+Write-Output("Providing ml64.exe via llvm-ml")
+Copy-Item -Force "$conda_folder\Library\bin\llvm-ml.exe" "$conda_folder\Library\bin\ml64.exe"
+
 Write-Output("Cleaning Up")
 Remove-Item "$conda_folder\xwin-$X_WIN_VERSION-x86_64-pc-windows-msvc" -ErrorAction SilentlyContinue -Force -Recurse
 Remove-Item ".xwin-cache" -ErrorAction SilentlyContinue -Force -Recurse
