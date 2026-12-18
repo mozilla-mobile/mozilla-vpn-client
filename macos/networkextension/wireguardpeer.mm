@@ -24,24 +24,15 @@ extern "C" {
   // The wireguard tunnel provided by boringtun.
   struct wireguard_tunnel*  m_wireguard;
 
-  CFRunLoopTimerRef         m_timer;
-  struct timespec           m_lastHandshake;
-  struct timespec           m_handshakeTimeout;
+  NSTimer*                  m_timer;
   NSThread*                 m_worker;
   os_log_t                  m_logger;
-
-  // The completion handler to run on initial handshake or timeout. 
-  void (^m_completionHandler)(NSError *error);
-}
-
-static void wgTimerCallback(CFRunLoopTimerRef t, void *info) {
-  WireguardPeer* peer = (__bridge WireguardPeer*)info;
-  [peer handleTimer];
 }
 
 - (id) initWithOptions:(WgConfig*) options {
   self = [super init];
   self->_tunfd = -1;
+  self->_publicKey = options.serverPublicKey;
   self->m_logger = vpn_log_create(self);
 
   // Prepare the wireguard transport
@@ -103,42 +94,40 @@ static void wgTimerCallback(CFRunLoopTimerRef t, void *info) {
   free(addrstr);
 #endif
 
-  m_completionHandler = completionHandler;
+  WgHandshakeOperation* op =
+      [WgHandshakeOperation handshakeWithPeer:self completionHandler:completionHandler];
+  [[NSOperationQueue mainQueue] addOperation:op];
 
   // Start the timer.
-  CFRunLoopTimerContext timerContext = { .info = (__bridge void *)self };
-  m_timer = CFRunLoopTimerCreate(kCFAllocatorDefault, 0, 0.1, 0, 0,
-                                 wgTimerCallback, &timerContext);
-  CFRunLoopAddTimer(CFRunLoopGetMain(), m_timer, kCFRunLoopDefaultMode);
+  m_timer = [NSTimer timerWithTimeInterval:0.1
+                                    target:self
+                                  selector:@selector(handleTimer:)
+                                  userInfo:nil
+                                   repeats:YES];
+  [[NSRunLoop mainRunLoop] addTimer:m_timer forMode:NSDefaultRunLoopMode];
 
   // Start the socket worker
   [m_worker start];
 }
 
-- (void) socketWorker:(id)arg {
-  os_log_debug(m_logger, "socket worker started");
-
-  if ([self.transport connect] < 0) {
-    m_completionHandler(vpnPosixError(errno, @"socket connect failed"));
-    m_completionHandler = nil;
-    return;
-  }
-
-  // Once the socket is connected, start an initial handshake.
-  [self renegotiate:nil];
-
+- (NSError*) socketRecvLoop {
   NSThread* thread = [NSThread currentThread];
   while (!thread.cancelled) {
     NSMutableData* dgram = [self.transport recv];
     if (!dgram) {
       if (errno == EINTR) continue;
       if (errno == EAGAIN) continue;
-      if (errno == ESHUTDOWN) {
-        os_log_debug(m_logger, "socket closed");
-      } else {
+      if (errno != ESHUTDOWN) {
         os_log_error(m_logger, "socket error: %{darwin.errno}d", errno);
+        return vpnPosixError(errno, @"socket receive failed");
       }
-      return;
+
+      os_log_debug(m_logger, "socket closed");
+      if (thread.cancelled) {
+        return nil;
+      } else {
+        return vpnPosixError(errno, @"unexpected socket closure");
+      }
     }
     if (dgram.length < WG_MSG_LEN_MIN) {
       // Packet truncated.
@@ -156,57 +145,65 @@ static void wgTimerCallback(CFRunLoopTimerRef t, void *info) {
     if (ciphertext[0] == WG_MSG_TYPE_HANDSHAKE_RESP) {
       struct stats wgStats = wireguard_stats(m_wireguard);
       if (wgStats.time_since_last_handshake < 0) {
-        memset(&m_lastHandshake, 0, sizeof(m_lastHandshake));
+        os_log_debug(m_logger, "handshake invalidated");
+        self.lastHandshake = nil;
       } else if (wgStats.time_since_last_handshake < 5) {
-        clock_gettime(CLOCK_MONOTONIC, &m_lastHandshake);
-        memset(&m_handshakeTimeout, 0, sizeof(m_handshakeTimeout));
-
-        // The conneciton is now up. Run the completion handler (from the main thread).
-        dispatch_async(dispatch_get_main_queue(), ^(){
-          if (m_completionHandler) {
-            m_completionHandler(nil);
-            m_completionHandler = nil;
-          }
-        });
+        os_log_debug(m_logger, "handshake established");
+        self.lastHandshake = [NSDate now];
       }
     }
+  }
+
+  return nil;
+}
+
+- (void) socketWorker:(id)unusued {
+  os_log_debug(m_logger, "socket worker started");
+  if ([self.transport connect] < 0) {
+    self.socketError = vpnPosixError(errno, @"socket connect failed");
+    return;
+  }
+
+  // Once the socket is connected, start an initial handshake.
+  [self renegotiate:nil];
+
+  // Run the socket receive loop to handle inbound packets.
+  NSError* err = [self socketRecvLoop];
+  if (err != nil) {
+    self.socketError = err;
   }
 }
 
 - (void) stopWithReason:(NEProviderStopReason)reason {
-  [self cancelWithError:vpnProviderError(reason)];
-}
-
-- (void) cancelWithError:(NSError*)error {
-  [self.transport shutdown];
-  [m_worker cancel];
-
-  if (m_timer) {
-    CFRunLoopRemoveTimer(CFRunLoopGetMain(), m_timer, kCFRunLoopDefaultMode);
-    CFRelease(m_timer);
+  // Stop the timer - this should be done from the main thread to ensure
+  // the run loop source is removed.
+  if (m_timer) {       
+    auto op = [[NSInvocationOperation alloc] initWithTarget:m_timer
+                                                   selector:@selector(invalidate)
+                                                     object:nil];
+    [[NSOperationQueue mainQueue] addOperation:op];
     m_timer = nil;
   }
 
-  if (m_completionHandler) {
-    m_completionHandler(error);
-    m_completionHandler = nil;
-  }
+  // Terminate the worker thread
+  [m_worker cancel];
+  [self.transport shutdown];
+
+  self.socketError = vpnProviderError(reason);
 }
 
 - (void) renegotiate:(void (^)(NSError *error)) completionHandler {
   os_log_info(m_logger, "wireguard renegotiate");
   uint8_t handshake[WG_MAX_HANDSHAKE_SIZE];
 
-  struct wireguard_result result;
-  result = wireguard_force_handshake(m_wireguard, handshake, WG_MAX_HANDSHAKE_SIZE);
-
-  // Set a timeout for the handshake to finish.
-  clock_gettime(CLOCK_MONOTONIC, &m_handshakeTimeout);
-  m_handshakeTimeout.tv_sec += WG_MAX_HANDSHAKE_TIMEOUT;
-  if (completionHandler) {
-    m_completionHandler = completionHandler;
+  if (completionHandler != nil) {
+    WgHandshakeOperation* op =
+        [WgHandshakeOperation handshakeWithPeer:self completionHandler:completionHandler];
+    [[NSOperationQueue mainQueue] addOperation:op];
   }
 
+  struct wireguard_result result;
+  result = wireguard_force_handshake(m_wireguard, handshake, WG_MAX_HANDSHAKE_SIZE);
   [self handleWireguard:result withBuffer:handshake];
 }
 
@@ -220,22 +217,7 @@ static void wgTimerCallback(CFRunLoopTimerRef t, void *info) {
   [self handleWireguard:result withBuffer:ciphertext];
 }
 
-- (void) handleTimer {
-  // Check for a handshake timeout.
-  if (m_handshakeTimeout.tv_sec && m_handshakeTimeout.tv_nsec) {
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    if (now.tv_sec > m_handshakeTimeout.tv_sec) {
-      [self cancelWithError:vpnPosixError(ETIMEDOUT, @"handshake timeout")];
-      return;
-    } else if (now.tv_sec < m_handshakeTimeout.tv_sec) {
-      // It has not timed out.
-    } else if (now.tv_nsec > m_handshakeTimeout.tv_nsec) {
-      [self cancelWithError:vpnPosixError(ETIMEDOUT, @"handshake timeout")];
-      return;
-    }
-  }
-
+- (void) handleTimer:(NSTimer*)timer {
   uint8_t handshake[WG_MAX_HANDSHAKE_SIZE];
   struct wireguard_result result;
   result = wireguard_tick(m_wireguard, handshake, WG_MAX_HANDSHAKE_SIZE);
@@ -278,24 +260,101 @@ static void wgTimerCallback(CFRunLoopTimerRef t, void *info) {
 - (WgStatus*)getStatus {
   WgStatus* result = [WgStatus new];
 
-  // Get the handshake time from the timestamp of the last received handshake
-  // response packet, this will yeild better precision than the stats we get
-  // from the boringtun API.
-  if (m_lastHandshake.tv_sec || m_lastHandshake.tv_nsec) {
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    NSTimeInterval diff = (m_lastHandshake.tv_sec - now.tv_sec);
-    diff += (m_lastHandshake.tv_nsec - now.tv_nsec) / (1000000000.0);
-    result.lastHandshake = [NSDate dateWithTimeIntervalSinceNow:diff];
-  }
-
   // Fetch the rest of the stats directly from boringtun.
   struct stats wgStats = wireguard_stats(m_wireguard);
+  if (wgStats.time_since_last_handshake >= 0) {
+    result.lastHandshake = self.lastHandshake;
+  }
   result.txBytes = wgStats.tx_bytes;
   result.rxBytes = wgStats.rx_bytes;
   result.estimatedLoss = wgStats.estimated_loss;
   result.estimatedRtt = wgStats.estimated_rtt;
   return result;
+}
+
+@end
+
+@implementation WgHandshakeOperation {
+  WireguardPeer*  peer;
+  NSDate*         handshake;
+  NSError*        error;
+  NSTimer*        timeout;
+  void            (^m_handler)(NSError *error);
+}
+
+- (id)initWithPeer:(WireguardPeer*)wgPeer
+ completionHandler:(void (^)(NSError* error))completionHandler {
+  self = [super init];
+  self->m_handler = completionHandler;
+  self->peer = wgPeer;
+  self->timeout = [NSTimer timerWithTimeInterval:WG_MAX_HANDSHAKE_TIMEOUT
+                                          target:self
+                                        selector:@selector(handshakeTimeout:)
+                                        userInfo:nil
+                                         repeats:NO];
+  [[NSRunLoop mainRunLoop] addTimer:self->timeout forMode:NSDefaultRunLoopMode];
+
+  [self->peer addObserver:self
+               forKeyPath:@"lastHandshake"
+                  options:NSKeyValueObservingOptionNew
+                  context:nil];
+
+  [self->peer addObserver:self
+               forKeyPath:@"socketError"
+                  options:NSKeyValueObservingOptionNew
+                  context:nil];
+
+  return self;
+}
+
+- (void) dealloc {
+  [self->peer removeObserver:self forKeyPath:@"lastHandshake"];
+  [self->peer removeObserver:self forKeyPath:@"socketError"];
+#if !__has_feature(objc_arc)
+  [super dealloc];
+#endif
+}
+
++ (id)handshakeWithPeer:(WireguardPeer*)peer
+      completionHandler:(void (^)(NSError* error))completionHandler {
+  WgHandshakeOperation* op = [WgHandshakeOperation alloc];
+  return [op initWithPeer:peer completionHandler:completionHandler];
+}
+
+- (void)observeValueForKeyPath:(NSString*) keyPath
+                      ofObject:(id) object
+                        change:(NSDictionary<NSString*,id>*) change
+                       context:(void*) context {
+  if ([keyPath compare:@"lastHandshake"] == NSOrderedSame) {
+    [self willChangeValueForKey:@"isReady"];
+    self->handshake = [change valueForKey:@"new"];
+    [self didChangeValueForKey:@"isReady"];
+  } else if ([keyPath compare:@"socketError"] == NSOrderedSame) {
+    [self handshakeError:[change valueForKey:@"new"]];
+  }
+}
+
+- (void) handshakeError:(NSError*)err {
+  [self willChangeValueForKey:@"isReady"];
+  self->error = err;
+  [self didChangeValueForKey:@"isReady"];
+}
+
+- (void)handshakeTimeout:(NSTimer *)timer {
+  [self handshakeError:vpnPosixError(ETIMEDOUT, @"handshake timeout")];
+}
+
+- (BOOL) isReady {
+  return [super isReady] && ((self->handshake != nil) || (self->error != nil));
+}
+
+- (void) main {
+  if (self->handshake) {
+    self->m_handler(nil);
+  } else {
+    self->m_handler(self->error);
+  }
+  [self->timeout invalidate];
 }
 
 @end
