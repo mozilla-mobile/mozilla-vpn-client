@@ -259,7 +259,7 @@ inline constexpr ConstantFeature obfuscationMasque = {
 inline constexpr ConstantFeature obfuscationShadowsocks = {
     .id = "obfuscationShadowsocks",
     .name = "Shadowsocks obfuscation",
-    .supported = false,
+    .supported = Platform::linux_ || Platform::android || Platform::windows,
 };
 
 #ifndef MZ_MACOS

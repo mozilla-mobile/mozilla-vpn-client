@@ -14,6 +14,7 @@ mod logger;
 mod lwo;
 #[allow(dead_code)]
 mod obfuscator;
+mod shadowsocks;
 mod udp_over_tcp;
 
 pub use obfuscator::{Config, LwoVersion, ObfuscationMethod, Obfuscator, ObfuscatorConfig};

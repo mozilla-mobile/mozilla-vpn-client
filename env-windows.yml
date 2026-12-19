@@ -18,6 +18,7 @@ dependencies:
   - compiler-rt_win-64
   - cmake=4.2.1
   - ninja=1.11.0
+  - nasm=2.16.03
   - conda-pack=0.8.0
   - pip:
       - -r requirements.txt

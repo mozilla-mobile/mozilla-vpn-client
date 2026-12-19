@@ -1201,9 +1201,14 @@ void MozillaVPN::controllerStateChanged() {
         m_private->m_controller.currentServer().entryServerPublicKey());
     m_private->m_serverData.setExitServerPublicKey(
         m_private->m_controller.currentServer().exitServerPublicKey());
+    const ServerData& current = m_private->m_controller.currentServer();
+    m_private->m_serverData.setShadowsocksEndpoint(
+        current.shadowsocksIpv4Address(), current.shadowsocksIpv6Address(),
+        current.shadowsocksPort());
   } else {
     m_private->m_serverData.setEntryServerPublicKey(QString());
     m_private->m_serverData.setExitServerPublicKey(QString());
+    m_private->m_serverData.setShadowsocksEndpoint(QString(), QString(), 0);
   }
 
   if (m_updating && controllerState == Controller::StateOff) {
