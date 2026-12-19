@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 use std::collections::VecDeque;
+use std::num::Wrapping;
 
 use tokio::sync::Notify;
 
@@ -23,16 +24,8 @@ impl WgTcpBuffer {
         }
     }
 
-    pub fn sync(&mut self, seq: u32) {
-        self.seq = seq;
-    }
-
     pub fn seq(&self, offset: usize) -> u32 {
         self.seq.wrapping_add(offset as u32)
-    }
-
-    pub fn window(&self) -> usize {
-        self.buffer.capacity() - self.buffer.len()
     }
 
     pub fn len(&self) -> usize {
@@ -41,7 +34,7 @@ impl WgTcpBuffer {
 
     pub fn diff(&self, rhs: u32) -> Option<usize> {
         let x = rhs.wrapping_sub(self.seq);
-        if x < TCP_SEQ_ROLLOVER {
+        if Wrapping(x) < TCP_SEQ_ROLLOVER {
             Some(x as usize)
         } else {
             None
@@ -49,7 +42,7 @@ impl WgTcpBuffer {
     }
 
     pub fn push(&mut self, input: &[u8]) -> usize {
-        let capacity = self.window();
+        let capacity = self.buffer.capacity() - self.buffer.len();
         if capacity >= input.len() {
             self.buffer.extend(input);
             self.notify.notify_waiters();

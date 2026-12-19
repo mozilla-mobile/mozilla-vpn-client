@@ -2,15 +2,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-use std::io;
 use std::ffi::c_int;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::num::Wrapping;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::task::{Context, Poll};
 
 use byteorder::{ByteOrder, NetworkEndian};
 use rand::prelude::*;
-use tokio::sync::{mpsc, mpsc::error::TrySendError, watch, Notify, Mutex};
+use tokio::sync::{mpsc, mpsc::error::TrySendError, watch, Mutex};
+use tokio::io;
+use tokio::io::{AsyncRead, AsyncWriteExt};
 
 use crate::wgsockets::buffer::WgTcpBuffer;
 use crate::wgsockets::dispatch::*;
@@ -29,7 +33,8 @@ const TCP_MIN_HEADER: usize = 20;
 pub const TCP_MAX_BUFSIZE: usize = 16384;
 pub const TCP_MAX_SEGSIZE: usize = 1024;
 
-pub const TCP_SEQ_ROLLOVER: u32 = 1u32 << (u32::BITS - 1);
+pub const TCP_SEQ_ROLLOVER: Wrapping<u32> = Wrapping(1u32 << (u32::BITS - 1));
+pub type WgTcpSeqno = Wrapping<u32>;
 
 // Synchronized TCP flags - owned by the worker task.
 pub(self) struct WgTcpState {
@@ -73,9 +78,10 @@ pub(self) struct WgTcpWorker {
     txwindow: usize,
 
     // Incoming data
-    rxbuf: Arc<Mutex<WgTcpBuffer>>,
+    rx: io::WriteHalf<io::SimplexStream>,
+    rxseq: WgTcpSeqno,
+    rxwindow: Arc<AtomicU16>,
     rxstate: WgTcpState,
-
     timers: WgTcpTimers,
 
     // packet send/receive channels.
@@ -88,7 +94,7 @@ impl WgTcpWorker {
     async fn recv_ack(&mut self, seq: u32, window: u16) {
         // Clear the SYN state upon receipt of a valid ack.
         let diff = seq.wrapping_sub(*self.ackchannel.borrow());
-        if diff >= TCP_SEQ_ROLLOVER {
+        if Wrapping(diff) >= TCP_SEQ_ROLLOVER {
             return;
         }
 
@@ -100,6 +106,31 @@ impl WgTcpWorker {
         self.timers.ack(seq);
         self.ackchannel.send_replace(seq);
         self.txwindow = window as usize;
+    }
+
+    async fn recv_data(&mut self, seq: WgTcpSeqno, data: &[u8]) {
+        let start = (seq - self.rxseq).0 as usize;
+        let end = start + data.len();
+        let window = self.rxwindow.load(Ordering::Acquire) as usize;
+        if start > TCP_SEQ_ROLLOVER.0 as usize {
+            // Stale segment.
+            return;
+        }
+        if start > window {
+            // Packet is too far ahead to fit into the receive window.
+            return;
+        }
+        if start > 0 {
+            // TODO: Out-of-order packet arrival.
+            return;
+        }
+
+        // In-order packet arrival.
+        let len = if end < window { data.len() } else { window };
+        self.rxwindow.fetch_sub(len as u16, Ordering::SeqCst);
+        self.rxseq += Wrapping(len as u32);
+        let _ = self.rx.write(&data[0..len]).await;
+        self.txstate.set(TCP_F_ACK);
     }
 
     async fn recv_tcp(&mut self, segment: &[u8]) {
@@ -135,8 +166,7 @@ impl WgTcpWorker {
 
         // Handle state changes.
         if (flags & TCP_F_SYN != 0) && self.rxstate.is_set(TCP_F_SYN) {
-            let mut buffer = self.rxbuf.lock().await;
-            buffer.sync(seq);
+            self.rxseq = Wrapping(seq);
             self.rxstate.clear(TCP_F_SYN);
         }
         if flags & TCP_F_FIN != 0 {
@@ -150,12 +180,8 @@ impl WgTcpWorker {
 
         // Input data, if able.
         if (payload.len() > 0) && !self.rxstate.is_set(TCP_F_SYN) {
-            let mut buffer = self.rxbuf.lock().await;
-            if buffer.diff(seq) == Some(buffer.len()) {
-                // In-order packet arrival.
-                buffer.push(payload);
-                self.txstate.set(TCP_F_ACK);
-            }
+            self.recv_data(Wrapping(seq), payload);
+            self.txstate.set(TCP_F_ACK);
         }
     }
 
@@ -258,19 +284,19 @@ impl WgTcpWorker {
         }
     }
     
-    async fn send_tcp(&self, flags: u8, seq: u32, ack: u32, window: u16, payload: Vec<u8>) -> io::Result<usize> {
+    async fn send_tcp(&self, flags: u8, seq: u32, payload: Vec<u8>) -> io::Result<usize> {
         // Build the TCP segment header.
-        eprintln!("tcp send {flags} {seq} {ack}");
+        eprintln!("tcp send {flags} {seq}");
         const URGENT: u16 = 0;
         let mut header = [0u8; 20];
 
         NetworkEndian::write_u16(&mut header[0..2], self.tuple.local_port);
         NetworkEndian::write_u16(&mut header[2..4], self.tuple.remote_port);
         NetworkEndian::write_u32(&mut header[4..8], seq);
-        NetworkEndian::write_u32(&mut header[8..12], ack);
+        NetworkEndian::write_u32(&mut header[8..12], self.rxseq.0);
         header[12] = (header.len() as u8 / 4) << 4;
         header[13] = flags;
-        NetworkEndian::write_u16(&mut header[14..16], window);
+        NetworkEndian::write_u16(&mut header[14..16], self.rxwindow.load(Ordering::Acquire));
         header[16] = 0;
         header[17] = 0;
         NetworkEndian::write_u16(&mut header[18..20], URGENT);
@@ -298,27 +324,21 @@ impl WgTcpWorker {
     async fn retransmit(&mut self) -> io::Result<()> {
         eprintln!("tcp retransmit");
 
-        // Get the current ack number and window size.
-        let (ack, window) = {
-            let rxlock = self.rxbuf.lock().await;
-            (rxlock.seq(rxlock.len()), rxlock.window() as u16)
-        };
-
         // Lock the txbuffer while sending packets.
         let txlock = self.txbuf.lock().await;
 
         // Send special stateful packets.
         if self.txstate.is_set(TCP_F_RST) {
-            self.send_tcp(TCP_F_RST, txlock.seq(0), ack, window, Vec::new()).await?;
+            self.send_tcp(TCP_F_RST, txlock.seq(0), Vec::new()).await?;
             return Ok(());
         } else if self.txstate.is_set(TCP_F_SYN) {
             let isn = txlock.seq(u32::MAX as usize);
-            self.send_tcp(TCP_F_SYN, isn, ack, window, Vec::new()).await?;
+            self.send_tcp(TCP_F_SYN, isn, Vec::new()).await?;
             self.timers.send(isn, 1);
             return Ok(());
         } else if txlock.len() == 0 {
             let mask = TCP_F_ACK | TCP_F_FIN;
-            self.send_tcp(self.txstate.get() & mask, txlock.seq(0), ack, window, Vec::new()).await?;
+            self.send_tcp(self.txstate.get() & mask, txlock.seq(0), Vec::new()).await?;
             return Ok(());
         }
 
@@ -330,7 +350,7 @@ impl WgTcpWorker {
                 mask |= TCP_F_FIN;
             }
 
-            let tx = self.send_tcp(self.txstate.get() & mask, txlock.seq(offset), ack, window, txlock.peek(offset)).await?;
+            let tx = self.send_tcp(self.txstate.get() & mask, txlock.seq(offset), txlock.peek(offset)).await?;
             if tx == 0 {
                 break;
             }
@@ -365,7 +385,8 @@ pub struct WgTcpStream {
 
     // Incoming data
     rxstate: watch::Receiver<u8>,
-    rxbuf: Arc<Mutex<WgTcpBuffer>>,
+    rx: io::ReadHalf<io::SimplexStream>,
+    rxwindow: Arc<AtomicU16>,
     rxack: watch::Receiver<u32>,
 
     thread: tokio::task::JoinHandle<io::Result<()>>,
@@ -385,6 +406,7 @@ impl WgTcpStream {
         let seqno = rand::rng().next_u32();
         let (ext, rx) = mpsc::channel(32);
         let (txack, rxack) = watch::channel(seqno.wrapping_sub(1));
+        let (rxread, rxwrite) = io::simplex(TCP_MAX_BUFSIZE);
 
         let mut worker = WgTcpWorker{
             tuple: WgSocketTuple{
@@ -402,7 +424,9 @@ impl WgTcpStream {
             txwindow: 0,
 
             // Incoming data
-            rxbuf: Arc::new(Mutex::new(WgTcpBuffer::new(0))),
+            rx: rxwrite,
+            rxseq: Wrapping(0u32),
+            rxwindow: Arc::new(AtomicU16::new(TCP_MAX_BUFSIZE as u16)),
             rxstate: WgTcpState::new(TCP_F_SYN),
 
             // Retransmission timers
@@ -426,7 +450,8 @@ impl WgTcpStream {
             txstate: worker.txstate.subscribe(),
             txbuf: worker.txbuf.clone(),
             rxstate: worker.rxstate.subscribe(),
-            rxbuf: worker.rxbuf.clone(),
+            rx: rxread,
+            rxwindow: worker.rxwindow.clone(),
             rxack: rxack,
             thread: tokio::spawn( async move { worker.run().await }),
         })
@@ -437,5 +462,18 @@ impl WgTcpStream {
             Ok(flags) => Ok(()),
             Err(_) => Err(io::Error::from(io::ErrorKind::ConnectionReset)),
         }
+    }
+}
+
+impl AsyncRead for WgTcpStream {
+    fn poll_read(self: Pin<&mut Self>, cx: &mut Context, buf: &mut io::ReadBuf) -> Poll<io::Result<()>> {
+        let before = buf.filled().len();
+        let window = self.rxwindow.clone();
+        let pinned = std::pin::pin!(self);
+        pinned.poll_read(cx, buf).map_ok(|_| {
+            // Refill the rxwindow after pulling data from the buffer
+            let len = buf.filled().len() - before;
+            window.fetch_add(len as u16, Ordering::SeqCst);
+        })
     }
 }

@@ -15,9 +15,6 @@ const TCP_RTO_G: Duration = Duration::from_millis(10);
 
 const TCP_RTO_KEEPALIVE: Duration = Duration::from_secs(60);
 
-const TCP_SEQ_ROLLOVER: Wrapping<u32> = Wrapping(1u32 << (u32::BITS - 1));
-pub type WgTcpSeqno = Wrapping<u32>;
-
 pub(self) struct WgTcpTimestamp {
     start: WgTcpSeqno,
     end: WgTcpSeqno,
