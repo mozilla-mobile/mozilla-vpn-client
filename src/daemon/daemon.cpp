@@ -73,7 +73,13 @@ bool Daemon::activate(const InterfaceConfig& config) {
   // If the activation abort's for any reason `the `activationFailure` signal is
   // emitted.
   logger.debug() << "Activating interface.";
-  auto emit_failure_guard = qScopeGuard([this] { emit activationFailure(); });
+  auto emit_failure_guard = qScopeGuard([this] {
+    // Don't leave a half-configured tunnel behind
+    if (wgutils()->interfaceExists()) {
+      deactivate(false);
+    }
+    emit activationFailure();
+  });
 
   if (m_connections.contains(config.m_hopType)) {
     if (supportServerSwitching(config)) {
