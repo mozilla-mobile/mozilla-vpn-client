@@ -594,6 +594,12 @@
       <trans-unit id="servers.SanFrancisco" xml:space="preserve">
         <source>San Francisco, CA</source>
       </trans-unit>
+      <trans-unit id="servers.OklahomaCity" xml:space="preserve">
+        <source>Oklahoma City, OK</source>
+      </trans-unit>
+      <trans-unit id="servers.Portland" xml:space="preserve">
+        <source>Portland, OR</source>
+      </trans-unit>
     </body>
   </file>
 </xliff>
