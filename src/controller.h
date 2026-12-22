@@ -197,6 +197,7 @@ class Controller : public QObject, public LogSerializer {
   }
   void forceSplitTunnelSupport(SplitTunnelSupport support);
   bool obfuscationSupported() const;
+  Q_INVOKABLE bool multihopSupported() const;
   void forceObfuscationUnsupported();
   void cleanupBackendLogs();
 

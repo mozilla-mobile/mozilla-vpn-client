@@ -40,17 +40,21 @@ MZClickableRow {
     // where we need to use the scoring between the entry and exit locations instead.
     property bool useMultiHopScore: (focusScope.currentServer.whichHop === "multiHopExitServer")
 
-    // The multihop exit does not obfuscate, so no city is filtred.
+    // Only the obfuscated hop filters cities: the exit for single hop and for
+    // emulated multihop, the entry otherwise.
+    property bool requiresObfuscation: focusScope.currentServer.whichHop === "singleHopServer"
+        || (focusScope.currentServer.whichHop === "multiHopEntryServer") === VPNController.multihopSupported()
+
     property var unavailableCities: {
         MZSettings.obfuscationPolicy;
-        if (useMultiHopScore) {
+        if (!requiresObfuscation) {
             return [];
         }
         return cities.filter(city => !VPNCurrentServer.cityOffersSelectedObfuscationMethod(code, city.name));
     }
     property var availableCities: {
         MZSettings.obfuscationPolicy;
-        if (useMultiHopScore) {
+        if (!requiresObfuscation) {
             return cities;
         }
         return cities.filter(city => VPNCurrentServer.cityOffersSelectedObfuscationMethod(code, city.name));
@@ -290,7 +294,7 @@ MZClickableRow {
                     property string _countryCode: code
                     property string _localizedCityName: modelData.localizedName
                     property bool isAvailable: (MZSettings.obfuscationPolicy, modelData.connectionScore >= 0)
-                        && (useMultiHopScore
+                        && (!requiresObfuscation
                             || VPNCurrentServer.cityOffersSelectedObfuscationMethod(code, modelData.name))
                     property int itemHeight: 54
 

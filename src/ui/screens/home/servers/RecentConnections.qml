@@ -70,7 +70,7 @@ ColumnLayout {
             delegate: MZClickableRow {
                 rowShouldBeDisabled: {
                     MZSettings.obfuscationPolicy;
-                    return isMultiHop
+                    return isMultiHop && VPNController.multihopSupported()
                         ? !VPNCurrentServer.cityOffersSelectedObfuscationMethod(entryCountryCode, entryCityName)
                         : !VPNCurrentServer.cityOffersSelectedObfuscationMethod(exitCountryCode, exitCityName);
                 }

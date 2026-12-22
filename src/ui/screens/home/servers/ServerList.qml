@@ -34,10 +34,12 @@ FocusScope {
     }
 
     // A country is usable if at least one of its cities can serve the selected
-    // obfuscation method. The multihop exit does not obfuscate, so every
-    // country is usable there.
+    // obfuscation method. Only the obfuscated hop is filtered: the exit for
+    // single hop and emulated multihop, the entry for native multihop.
     function countryOffersSelectedObfuscationMethod(country) {
-        if (currentServer.whichHop === "multiHopExitServer") {
+        const whichHop = currentServer.whichHop;
+        if (whichHop !== "singleHopServer"
+            && (whichHop === "multiHopEntryServer") !== VPNController.multihopSupported()) {
             return true;
         }
         return country.cities.some(city => VPNCurrentServer.cityOffersSelectedObfuscationMethod(country.code, city.name));
