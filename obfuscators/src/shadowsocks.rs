@@ -11,7 +11,8 @@ use std::time::Duration;
 use shadowsocks::config::{ServerConfig, ServerType};
 use shadowsocks::context::Context;
 use shadowsocks::crypto::CipherKind;
-use shadowsocks::net::ConnectOpts;
+use shadowsocks::net::{AddrFamily, ConnectOpts};
+use shadowsocks::relay::udprelay::proxy_socket::UdpSocketType;
 use shadowsocks::relay::Address;
 use shadowsocks::ProxySocket;
 
@@ -33,6 +34,7 @@ pub struct ShadowsocksObfuscator {
     runtime: Option<Runtime>,
     local: Option<Arc<UdpSocket>>,
     proxy: Option<Arc<Proxy>>,
+    server: SocketAddr,
     forward: Address,
     local_port: u16,
     socket_v4: i32,
@@ -62,9 +64,12 @@ impl ShadowsocksObfuscator {
         let (local, proxy) = runtime.block_on(async {
             let local = UdpSocket::bind(("127.0.0.1", listen_port)).await?;
             let context = Context::new_shared(ServerType::Local);
-            let proxy = ProxySocket::connect_with_opts(context, &svr_cfg, &opts)
-                .await
-                .map_err(io::Error::from)?;
+            let socket = shadowsocks::net::UdpSocket::connect_any_with_opts(
+                AddrFamily::from(&server),
+                &opts,
+            )
+            .await?;
+            let proxy = ProxySocket::from_socket(UdpSocketType::Client, context, &svr_cfg, socket);
             io::Result::Ok((local, proxy))
         })?;
 
@@ -79,6 +84,7 @@ impl ShadowsocksObfuscator {
             runtime: Some(runtime),
             local: Some(Arc::new(local)),
             proxy: Some(Arc::new(proxy)),
+            server,
             forward,
             local_port,
             socket_v4,
@@ -109,6 +115,7 @@ impl Obfuscator for ShadowsocksObfuscator {
             return;
         };
         let forward = self.forward.clone();
+        let server = self.server;
 
         runtime.block_on(async move {
             let wg_addr: WgAddr = Arc::new(Mutex::new(None));
@@ -117,9 +124,10 @@ impl Obfuscator for ShadowsocksObfuscator {
                 Arc::clone(&local),
                 Arc::clone(&proxy),
                 Arc::clone(&wg_addr),
+                server,
                 forward,
             ));
-            let inbound = tokio::spawn(inbound(local, proxy, wg_addr));
+            let inbound = tokio::spawn(inbound(local, proxy, wg_addr, server));
 
             let mut ticker = tokio::time::interval(SHUTDOWN_POLL);
             loop {
@@ -136,23 +144,32 @@ impl Obfuscator for ShadowsocksObfuscator {
     }
 }
 
-async fn outbound(local: Arc<UdpSocket>, proxy: Arc<Proxy>, wg_addr: WgAddr, forward: Address) {
+async fn outbound(
+    local: Arc<UdpSocket>,
+    proxy: Arc<Proxy>,
+    wg_addr: WgAddr,
+    server: SocketAddr,
+    forward: Address,
+) {
     let mut buf = [0u8; MAX_PACKET];
     loop {
         let Ok((n, from)) = local.recv_from(&mut buf).await else {
             continue;
         };
         *wg_addr.lock().unwrap() = Some(from);
-        let _ = proxy.send(&forward, &buf[..n]).await;
+        let _ = proxy.send_to(server, &forward, &buf[..n]).await;
     }
 }
 
-async fn inbound(local: Arc<UdpSocket>, proxy: Arc<Proxy>, wg_addr: WgAddr) {
+async fn inbound(local: Arc<UdpSocket>, proxy: Arc<Proxy>, wg_addr: WgAddr, server: SocketAddr) {
     let mut buf = [0u8; MAX_PACKET];
     loop {
-        let Ok((n, _, _)) = proxy.recv(&mut buf).await else {
+        let Ok((n, src, _, _)) = proxy.recv_from(&mut buf).await else {
             continue;
         };
+        if src != server {
+            continue;
+        }
         let dest = *wg_addr.lock().unwrap();
         if let Some(dest) = dest {
             let _ = local.send_to(&buf[..n], dest).await;
