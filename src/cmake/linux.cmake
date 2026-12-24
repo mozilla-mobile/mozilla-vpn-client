@@ -127,6 +127,7 @@ if(NOT BUILD_FLATPAK)
 else()
     # Linux source files for sandboxed builds
     target_compile_definitions(mozillavpn PRIVATE MZ_FLATPAK)
+    target_compile_definitions(mzdaemon PRIVATE MZ_FLATPAK)
 
     # Network Manager controller
     target_sources(mozillavpn PRIVATE

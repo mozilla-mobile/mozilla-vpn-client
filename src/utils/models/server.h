@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QPair>
 #include <QString>
+#include <QStringList>
 
 class QJsonObject;
 
@@ -62,6 +63,13 @@ class Server final {
 
   uint32_t chooseTcpPort() const { return choosePort(true); }
 
+  QString chooseShadowsocksIpv4AddrIn() const;
+  QString chooseShadowsocksIpv6AddrIn() const;
+
+  // Shadowsocks addresses accept connections on any port
+  // 443 is the recommended as it is the least likely to be blocked.
+  uint32_t shadowsocksPort() const { return 443; }
+
   uint32_t multihopPort() const { return m_multihopPort; }
 
   const QString& countryCode() const { return m_countryCode; }
@@ -101,6 +109,8 @@ class Server final {
   QString m_cityName;
   bool m_supportsLwoV1 = false;
   bool m_supportsLwoV2 = false;
+  QStringList m_shadowsocksIpv4AddrsIn;
+  QStringList m_shadowsocksIpv6AddrsIn;
 };
 
 #endif  // SERVER_H

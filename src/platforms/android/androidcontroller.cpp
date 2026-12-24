@@ -204,14 +204,27 @@ void AndroidController::activate(const InterfaceConfig& config,
     if (config.m_obfuscationMethod == Server::ObfuscationMethod::UdpOverTcp) {
       return server.chooseTcpPort();
     }
+    if (config.m_obfuscationMethod == Server::ObfuscationMethod::Shadowsocks) {
+      return server.shadowsocksPort();
+    }
     return server.choosePort();
   };
+  const bool shadowsocks =
+      config.m_obfuscationMethod == Server::ObfuscationMethod::Shadowsocks;
 
   foreach (auto fallbackServer, fallbackServers) {
+    if (shadowsocks && !fallbackServer.supportObfuscationMethod(
+                           Server::ObfuscationMethod::Shadowsocks)) {
+      continue;
+    }
     QJsonObject jFallbackServer;
-    jFallbackServer["ipv4AddrIn"] = fallbackServer.ipv4AddrIn();
+    jFallbackServer["ipv4AddrIn"] =
+        shadowsocks ? fallbackServer.chooseShadowsocksIpv4AddrIn()
+                    : fallbackServer.ipv4AddrIn();
     jFallbackServer["ipv4Gateway"] = fallbackServer.ipv4Gateway();
-    jFallbackServer["ipv6AddrIn"] = fallbackServer.ipv6AddrIn();
+    jFallbackServer["ipv6AddrIn"] =
+        shadowsocks ? fallbackServer.chooseShadowsocksIpv6AddrIn()
+                    : fallbackServer.ipv6AddrIn();
     jFallbackServer["ipv6Gateway"] = fallbackServer.ipv6Gateway();
     jFallbackServer["publicKey"] = fallbackServer.publicKey();
     jFallbackServer["port"] = (double)fallbackPort(fallbackServer);

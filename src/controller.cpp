@@ -483,6 +483,15 @@ auto Controller::setupConfigs(
         // If UDP over TCP is enabled choose a dedicated port
         exitConfig.m_serverPort = exitServer.chooseTcpPort();
         break;
+      case Server::ObfuscationMethod::Shadowsocks:
+        // Shadowsocks must target the relay's dedicated ingress addresses
+        // instead of ipv4_addr_in / ipv6_addr_in.
+        exitConfig.m_serverIpv4AddrIn =
+            exitServer.chooseShadowsocksIpv4AddrIn();
+        exitConfig.m_serverIpv6AddrIn =
+            exitServer.chooseShadowsocksIpv6AddrIn();
+        exitConfig.m_serverPort = exitServer.shadowsocksPort();
+        break;
       case Server::ObfuscationMethod::LWO:
         // If LWO is enabled, silently set the version based on the exit
         // server's capabilities
@@ -547,6 +556,15 @@ auto Controller::setupConfigs(
         // If UDP over TCP is enabled choose a dedicated port
         entryConfig.m_serverPort = entryServer.chooseTcpPort();
         break;
+      case Server::ObfuscationMethod::Shadowsocks:
+        // Shadowsocks must target the relay's dedicated ingress addresses
+        // instead of ipv4_addr_in / ipv6_addr_in.
+        entryConfig.m_serverIpv4AddrIn =
+            entryServer.chooseShadowsocksIpv4AddrIn();
+        entryConfig.m_serverIpv6AddrIn =
+            entryServer.chooseShadowsocksIpv6AddrIn();
+        entryConfig.m_serverPort = entryServer.shadowsocksPort();
+        break;
       case Server::ObfuscationMethod::LWO:
         // If LWO is enabled, silently set the version based on the entry
         // server's capabilities
@@ -602,6 +620,18 @@ auto Controller::setupConfigs(
 
   m_serverData.setEntryServerPublicKey(entryPublicKey);
   m_serverData.setExitServerPublicKey(exitServer.publicKey());
+
+  // Obfuscation runs on the first hop: the multihop entry, if any.
+  const InterfaceConfig& obfuscatedHop =
+      returnList.isEmpty() ? exitConfig : returnList.first();
+  if (obfuscatedHop.m_obfuscationMethod ==
+      Server::ObfuscationMethod::Shadowsocks) {
+    m_serverData.setShadowsocksEndpoint(obfuscatedHop.m_serverIpv4AddrIn,
+                                        obfuscatedHop.m_serverIpv6AddrIn,
+                                        obfuscatedHop.m_serverPort);
+  } else {
+    m_serverData.setShadowsocksEndpoint(QString(), QString(), 0);
+  }
 
   returnList.append(exitConfig);
   return returnList;

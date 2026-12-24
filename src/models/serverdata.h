@@ -52,6 +52,11 @@ class ServerData final : public QObject {
                  serverChanged)
   Q_PROPERTY(QString exitServerIpv6Address READ exitServerIpv6Address NOTIFY
                  serverChanged)
+  Q_PROPERTY(QString shadowsocksIpv4Address READ shadowsocksIpv4Address NOTIFY
+                 serverChanged)
+  Q_PROPERTY(QString shadowsocksIpv6Address READ shadowsocksIpv6Address NOTIFY
+                 serverChanged)
+  Q_PROPERTY(uint shadowsocksPort READ shadowsocksPort NOTIFY serverChanged)
 
  public:
   ServerData();
@@ -124,6 +129,16 @@ class ServerData final : public QObject {
   QString exitServerIpv4Address() const { return exitServer().ipv4AddrIn(); }
   QString exitServerIpv6Address() const { return exitServer().ipv6AddrIn(); }
 
+  void setShadowsocksEndpoint(const QString& ipv4Address,
+                              const QString& ipv6Address, uint port);
+  const QString& shadowsocksIpv4Address() const {
+    return m_shadowsocksIpv4Address;
+  }
+  const QString& shadowsocksIpv6Address() const {
+    return m_shadowsocksIpv6Address;
+  }
+  uint shadowsocksPort() const { return m_shadowsocksPort; }
+
  signals:
   void changed();
   void retranslationNeeded();
@@ -158,6 +173,10 @@ class ServerData final : public QObject {
 
   QString m_exitServerPublicKey;
   QString m_entryServerPublicKey;
+
+  QString m_shadowsocksIpv4Address;
+  QString m_shadowsocksIpv6Address;
+  uint m_shadowsocksPort = 0;
 };
 
 #endif  // SERVERDATA_H
