@@ -10,6 +10,7 @@
 #import <SystemExtensions/SystemExtensions.h>
 
 #include <QMetaMethod>
+#include <QPointer>
 #include <QtEndian>
 
 #include "logger.h"
@@ -18,15 +19,21 @@
 #include "wgconfig.h"
 #include "wgstatus.h"
 
+#if __has_feature(objc_arc)
+#error "This file requires compiation under manual reference counting."
+#endif
+
 // An extension loader - used to forward Obj-C messages back to Qt.
 @interface MacOSExtensionDelegate : NSObject <OSSystemExtensionRequestDelegate, OSSystemExtensionsWorkspaceObserver>
-@property MacOSExtensionController* parent;
 @property (readonly, getter=getBundleVersion) NSString* bundleVersion;
 @property (readonly, getter=getQueue) dispatch_queue_t queue;
 
 - (id)initWithObject:(MacOSExtensionController*)controller;
 - (void)notifyEnabledChanged:(NSNotification*)notify;
 - (void)notifyStatusChanged:(NSNotification*)notify;
+
+- (BOOL)checkStatus:(NETunnelProviderSession*)session
+        returnError:(NSError**)err;
 @end
 
 namespace {
@@ -36,7 +43,6 @@ Logger logger("MacOSExtensionController");
 MacOSExtensionController::MacOSExtensionController() : ControllerImpl()  {
   // Create the system extension loader delegate.
   m_delegate = [[MacOSExtensionDelegate alloc] initWithObject:this];
-  [m_delegate retain];
 
   // For macOS 15.1 and beyond - observe system extension status changes.
   if (@available(macOS 15.1, *)) {
@@ -49,6 +55,25 @@ MacOSExtensionController::MacOSExtensionController() : ControllerImpl()  {
 }
 
 MacOSExtensionController::~MacOSExtensionController() {
+  // Release the manager and sessions
+  if (m_session) {
+    [m_session release];
+    m_session = nil;
+  }
+  if (m_manager) {
+    [m_manager release];
+    m_manager = nil;
+  }
+
+  // Remove the delegate observers.
+  if (@available(macOS 15.1, *)) {
+    OSSystemExtensionsWorkspace* workspace = [OSSystemExtensionsWorkspace sharedWorkspace];
+    [workspace removeObserver:m_delegate];
+  }
+  NSNotificationCenter* notify = [NSNotificationCenter defaultCenter];
+  [notify removeObserver:m_delegate];
+
+  // Garbage collect the delegate.
   [m_delegate release];
 }
 
@@ -102,7 +127,7 @@ void MacOSExtensionController::extLoaderSuccess(int result) {
           static_cast<NETunnelProviderProtocol*>(mgr.protocolConfiguration);
       if ([proto.providerBundleIdentifier isEqualToString:extId]) {
         logger.info() << "proxy manager found for:" << proto.providerBundleIdentifier;
-        m_manager = mgr;
+        m_manager = [mgr retain];
         break;
       }
     }
@@ -116,6 +141,7 @@ void MacOSExtensionController::extLoaderSuccess(int result) {
 
     // Update the tunnel configuration.
     auto protocol = [NETunnelProviderProtocol new];
+    [protocol autorelease];
     protocol.providerBundleIdentifier = extId;
     protocol.serverAddress = @"127.0.0.1";
     m_manager.protocolConfiguration = protocol;
@@ -153,8 +179,7 @@ void MacOSExtensionController::extLoaderSuccess(int result) {
         }
 
         if (m_manager.connection.status == NEVPNStatusConnected) {
-          CFDateRef date = (CFDateRef)m_manager.connection.connectedDate;
-          emit initialized(true, true, QDateTime::fromCFDate(date));
+          emit initialized(true, true, QDateTime::fromNSDate(m_manager.connection.connectedDate));
         } else {
           emit initialized(true, false, QDateTime());
         }
@@ -260,89 +285,94 @@ void MacOSExtensionController::activate(const InterfaceConfig& config,
 
   // Save the public key for signal emissions.
   m_serverPublicKey = config.m_serverPublicKey;
-
-  // Serialize the interface configuration.
-  WgConfig* options = [WgConfig new];
-  options.privateKey = config.m_privateKey.toNSString();
-  options.deviceIpv4Addr = encodeAddress(config.m_deviceIpv4Address);
-  options.deviceIpv6Addr = encodeAddress(config.m_deviceIpv6Address);
   
-  options.serverPublicKey = config.m_serverPublicKey.toNSString();
-  options.serverIpv4Addr = encodeAddress(config.m_serverIpv4AddrIn);
-  options.serverIpv6Addr = encodeAddress(config.m_serverIpv6AddrIn);
-  options.serverIpv4Gateway = encodeAddress(config.m_serverIpv4Gateway);
-  options.serverIpv6Gateway = encodeAddress(config.m_serverIpv6Gateway);
-  options.serverPort = config.m_serverPort;
+  @autoreleasepool {
+    // Serialize the interface configuration.
+    WgConfig* options = [WgConfig new];
+    [options autorelease];
+    options.privateKey = config.m_privateKey.toNSString();
+    options.deviceIpv4Addr = encodeAddress(config.m_deviceIpv4Address);
+    options.deviceIpv6Addr = encodeAddress(config.m_deviceIpv6Address);
+    
+    options.serverPublicKey = config.m_serverPublicKey.toNSString();
+    options.serverIpv4Addr = encodeAddress(config.m_serverIpv4AddrIn);
+    options.serverIpv6Addr = encodeAddress(config.m_serverIpv6AddrIn);
+    options.serverIpv4Gateway = encodeAddress(config.m_serverIpv4Gateway);
+    options.serverIpv6Gateway = encodeAddress(config.m_serverIpv6Gateway);
+    options.serverPort = config.m_serverPort;
 
-  if (!config.m_dnsServer.isEmpty()) {
-    options.dnsSettings = [[NEDNSSettings alloc] initWithServers:@[config.m_dnsServer.toNSString()]];
-  }
-
-  NSMutableArray* ipAddressRanges =
-      [NSMutableArray arrayWithCapacity:config.m_allowedIPAddressRanges.length()];
-  for (const IPAddress& range : config.m_allowedIPAddressRanges) {
-    RoutePrefix* entry = [RoutePrefix parseRoute:range.toString().toNSString()];
-    if (entry == nil) {
-      continue;
+    if (!config.m_dnsServer.isEmpty()) {
+      options.dnsSettings = [[NEDNSSettings alloc] initWithServers:@[config.m_dnsServer.toNSString()]];
     }
-    [ipAddressRanges addObject:entry];
-  }
-  options.routes = ipAddressRanges;
 
-  // Serialize the excluded application list.
-  NSMutableSet* apps = [NSMutableSet setWithCapacity:config.m_vpnDisabledApps.length()];
-  for (const QString& appId : config.m_vpnDisabledApps) {
-    [apps addObject:appId.toNSString()];
-  }
-  options.excludedApps = apps;
-
-  // Setup the obfuscation algorithm, if any.
-  switch (config.m_obfuscationMethod) {
-    case Server::ObfuscationMethod::UdpOverTcp:
-      options.obfuscation = kObfuscationTCP;
-      break;
-    case Server::ObfuscationMethod::LWO:
-      if (config.m_lwoVersion >= 2) {
-        options.obfuscation = kObfuscationLWOv2;
-      } else {
-        options.obfuscation = kObfuscationLWO;
+    NSMutableArray* ipAddressRanges =
+        [NSMutableArray arrayWithCapacity:config.m_allowedIPAddressRanges.length()];
+    for (const IPAddress& range : config.m_allowedIPAddressRanges) {
+      RoutePrefix* entry = [RoutePrefix parseRoute:range.toString().toNSString()];
+      [entry autorelease];
+      if (entry == nil) {
+        continue;
       }
-      break;
-    default:
-      options.obfuscation = kObfuscationNone;
-      break;
-  }
+      [ipAddressRanges addObject:entry];
+    }
+    options.routes = ipAddressRanges;
 
-  // Update the tunnel configuration.
-  NETunnelProviderProtocol* proto =
-      static_cast<NETunnelProviderProtocol*>(m_manager.protocolConfiguration);
-  proto.providerConfiguration = options.dict;
-  [m_manager saveToPreferencesWithCompletionHandler:^(NSError* saveErr) {
-    if (saveErr) {
-      logger.warning() << "prefs update error:" << saveErr;
-      return;
+    // Serialize the excluded application list.
+    NSMutableSet* apps = [NSMutableSet setWithCapacity:config.m_vpnDisabledApps.length()];
+    for (const QString& appId : config.m_vpnDisabledApps) {
+      [apps addObject:appId.toNSString()];
+    }
+    options.excludedApps = apps;
+
+    // Setup the obfuscation algorithm, if any.
+    switch (config.m_obfuscationMethod) {
+      case Server::ObfuscationMethod::UdpOverTcp:
+        options.obfuscation = kObfuscationTCP;
+        break;
+      case Server::ObfuscationMethod::LWO:
+        if (config.m_lwoVersion >= 2) {
+          options.obfuscation = kObfuscationLWOv2;
+        } else {
+          options.obfuscation = kObfuscationLWO;
+        }
+        break;
+      default:
+        options.obfuscation = kObfuscationNone;
+        break;
     }
 
-    // Start the tunnel if the extension configuration exists.
-    if (m_manager.connection.status != NEVPNStatusInvalid) {
-      startTunnel();
-      return;
-    }
+    // Update the tunnel configuration.
+    NETunnelProviderProtocol* proto =
+        static_cast<NETunnelProviderProtocol*>(m_manager.protocolConfiguration);
+    proto.providerConfiguration = options.dict;
+    [m_manager saveToPreferencesWithCompletionHandler:^(NSError* saveErr) {
+      if (saveErr) {
+        logger.warning() << "prefs update error:" << saveErr;
+        return;
+      }
 
-    // We must re-load from preferences first.
-    logger.debug() << "extension sync required:" << m_manager.connection.status;
-    [m_manager loadFromPreferencesWithCompletionHandler:^(NSError* loadErr) {
-      if (loadErr) {
-        logger.warning() << "prefs sync error:" << loadErr;
-      } else {
+      // Start the tunnel if the extension configuration exists.
+      if (m_manager.connection.status != NEVPNStatusInvalid) {
         startTunnel();
+        return;
       }
+
+      // We must re-load from preferences first.
+      logger.debug() << "extension sync required:" << m_manager.connection.status;
+      [m_manager loadFromPreferencesWithCompletionHandler:^(NSError* loadErr) {
+        if (loadErr) {
+          logger.warning() << "prefs sync error:" << loadErr;
+        } else {
+          startTunnel();
+        }
+      }];
     }];
-  }];
+  }
 }
 
 void MacOSExtensionController::startTunnel() {
   if (m_session != nil) {
+    // Tunnel already started
     return;
   }
 
@@ -379,60 +409,23 @@ void MacOSExtensionController::checkStatus() {
     return;
   }
 
-  NSKeyedArchiver* msg = [[NSKeyedArchiver alloc] initRequiringSecureCoding:YES];
-  [msg encodeObject:@"status" forKey:@"action"];
-  [msg finishEncoding];
-
-  NSError* error = nil;
-  [m_session sendProviderMessage:msg.encodedData
-                     returnError:&error
-                 responseHandler:^(NSData* response){
-    NSError* decodeError = nil;
-    NSKeyedUnarchiver* archive = [NSKeyedUnarchiver alloc];
-    if (![archive initForReadingFromData:response error:&decodeError]) {
-      logger.debug() << "status decode failed:" << decodeError;
-      return;
-    }
-
-    WgStatus* wgStats = [[WgStatus new] initWithCoder:archive];
-    ControllerStatus st;
-    if (!wgStats) {
+  @autoreleasepool {
+    NSError* err = nil;
+    if (![m_delegate checkStatus:m_session returnError:&err]) {
+      logger.debug() << "status request failed:" << err;
+      ControllerStatus st;
       emit statusUpdated(st);
-      return;
     }
-
-    if (wgStats.lastHandshake) {
-      st.m_connected = true; 
-      st.m_timestamp = QDateTime::fromCFDate((CFDateRef)wgStats.lastHandshake);
-    }
-    if (wgStats.ipv4gateway) {
-      st.m_ipv4Gateway = QHostAddress(QString::fromNSString(wgStats.ipv4gateway));
-    }
-    if (wgStats.ipv6gateway) {
-      st.m_ipv6Gateway = QHostAddress(QString::fromNSString(wgStats.ipv6gateway));
-    }
-    if (wgStats.ipv4address) {
-      st.m_ipv4Address = QHostAddress(QString::fromNSString(wgStats.ipv4address));
-    }
-    if (wgStats.ipv6address) {
-      st.m_ipv6Address = QHostAddress(QString::fromNSString(wgStats.ipv6address));
-    }
-    st.m_rxBytes = wgStats.rxBytes;
-    st.m_txBytes = wgStats.txBytes;
-    emit statusUpdated(st);
-  }];
-
-  if (error != nil) {
-    logger.debug() << "status request failed:" << error;
-    emit statusUpdated(ControllerStatus());
-    return;
   }
 }
 
-@implementation MacOSExtensionDelegate
+@implementation MacOSExtensionDelegate {
+  QPointer<MacOSExtensionController> m_parent;
+}
+
 - (id)initWithObject:(MacOSExtensionController*)controller {
   self = [super init];
-  self.parent = controller;
+  m_parent = controller;
   return self;
 }
 
@@ -482,14 +475,16 @@ void MacOSExtensionController::checkStatus() {
       continue;
     }
 
-    if (ext.isEnabled) {
-      QMetaObject::invokeMethod(self.parent, "extLoaderSuccess", Q_ARG(int, 0));
+    if (m_parent.isNull()) {
+      return;
+    } else if (ext.isEnabled) {
+      QMetaObject::invokeMethod(m_parent.get(), "extLoaderSuccess", Q_ARG(int, 0));
       return;
     } else if (@available(macOS 15.1, *)) {
-      QMetaObject::invokeMethod(self.parent, "extNeedsApproval");
+      QMetaObject::invokeMethod(m_parent.get(), "extNeedsApproval");
       return;
     } else if (ext.isAwaitingUserApproval) {
-      QMetaObject::invokeMethod(self.parent, "extNeedsApproval");
+      QMetaObject::invokeMethod(m_parent.get(), "extNeedsApproval");
       return;
     }
   }
@@ -507,12 +502,16 @@ void MacOSExtensionController::checkStatus() {
 
 - (void) request:(OSSystemExtensionRequest *) request
 didFailWithError:(NSError *) error {
-  QMetaObject::invokeMethod(self.parent, "extLoaderFailure",
-                            Q_ARG(QString, QString::fromNSString(error.localizedDescription)));
+  if (!m_parent.isNull()) {
+    QString msg = QString::fromNSString(error.localizedDescription);
+    QMetaObject::invokeMethod(m_parent.get(), "extLoaderFailure", Q_ARG(QString, msg));
+  }
 }
 
 - (void) requestNeedsUserApproval:(OSSystemExtensionRequest *) request {
-  QMetaObject::invokeMethod(self.parent, "extNeedsApproval");
+  if (!m_parent.isNull()) {
+    QMetaObject::invokeMethod(m_parent.get(), "extNeedsApproval");
+  }
 }
 
 - (OSSystemExtensionReplacementAction) request:(OSSystemExtensionRequest *) request
@@ -525,17 +524,23 @@ didFailWithError:(NSError *) error {
 
 - (void)    request:(OSSystemExtensionRequest *) request
 didFinishWithResult:(OSSystemExtensionRequestResult) result {
-  QMetaObject::invokeMethod(self.parent, "extLoaderSuccess", Q_ARG(int, result));
+  if (!m_parent.isNull()) {
+    QMetaObject::invokeMethod(m_parent.get(), "extLoaderSuccess", Q_ARG(int, result));
+  }
 }
 
 - (void)notifyEnabledChanged:(NSNotification*)notify {
   bool enabled = static_cast<NETransparentProxyManager*>(notify.object).enabled;
-  QMetaObject::invokeMethod(self.parent, "extEnabledChange", Q_ARG(bool, enabled));
+  if (!m_parent.isNull()) {
+    QMetaObject::invokeMethod(m_parent.get(), "extEnabledChange", Q_ARG(bool, enabled));
+  }
 }
 
 - (void)notifyStatusChanged:(NSNotification*)notify {
   NEVPNConnection* conn = static_cast<NEVPNConnection*>(notify.object);
-  QMetaObject::invokeMethod(self.parent, "extStatusChange", Q_ARG(int, conn.status));
+  if (!m_parent.isNull()) {
+    QMetaObject::invokeMethod(m_parent.get(), "extStatusChange", Q_ARG(int, conn.status));
+  }
 }
 
 // These observation methods are only supported for macOS 15.1 and beyond.
@@ -545,11 +550,68 @@ didFinishWithResult:(OSSystemExtensionRequestResult) result {
 
 - (void)systemExtensionWillBecomeEnabled:(OSSystemExtensionInfo *)info API_AVAILABLE(macos(15.1)) {
   logger.debug() << "sysex enabled:" << info.bundleIdentifier << "version:" << info.bundleVersion;
-  QMetaObject::invokeMethod(self.parent, "extLoaderSuccess", Q_ARG(int, 0));
+  if (!m_parent.isNull()) {
+    QMetaObject::invokeMethod(m_parent.get(), "extLoaderSuccess", Q_ARG(int, 0));
+  }
 }
 
 - (void)systemExtensionWillBecomeInactive:(OSSystemExtensionInfo *)info API_AVAILABLE(macos(15.1)) {
   logger.debug() << "sysex inactive:" << info.bundleIdentifier << "version:" << info.bundleVersion;
+}
+
+- (BOOL)checkStatus:(NETunnelProviderSession *)session
+        returnError:(NSError**)error {
+  NSKeyedArchiver* msg = [[NSKeyedArchiver alloc] initRequiringSecureCoding:YES];
+  [msg autorelease];
+  [msg encodeObject:@"status" forKey:@"action"];
+  [msg finishEncoding];
+
+  [session sendProviderMessage:msg.encodedData
+                   returnError:error
+               responseHandler:^(NSData* response){
+    NSError* decodeError = nil;
+    NSKeyedUnarchiver* archive = [NSKeyedUnarchiver alloc];
+    if (![archive initForReadingFromData:response error:&decodeError]) {
+      logger.debug() << "status decode failed:" << decodeError;
+      return;
+    }
+
+    if (m_parent.isNull()) {
+      return;
+    }
+
+    WgStatus* wgStats = [[WgStatus new] initWithCoder:archive];
+    [wgStats autorelease];
+    ControllerStatus st;
+    if (!wgStats) {
+      QMetaObject::invokeMethod(m_parent.get(), "statusUpdated",
+                                Q_ARG(ControllerStatus, st));
+      return;
+    }
+
+    if (wgStats.lastHandshake) {
+      st.m_connected = true; 
+      st.m_timestamp = QDateTime::fromCFDate((CFDateRef)wgStats.lastHandshake);
+    }
+    if (wgStats.ipv4gateway) {
+      st.m_ipv4Gateway = QHostAddress(QString::fromNSString(wgStats.ipv4gateway));
+    }
+    if (wgStats.ipv6gateway) {
+      st.m_ipv6Gateway = QHostAddress(QString::fromNSString(wgStats.ipv6gateway));
+    }
+    if (wgStats.ipv4address) {
+      st.m_ipv4Address = QHostAddress(QString::fromNSString(wgStats.ipv4address));
+    }
+    if (wgStats.ipv6address) {
+      st.m_ipv6Address = QHostAddress(QString::fromNSString(wgStats.ipv6address));
+    }
+    st.m_rxBytes = wgStats.rxBytes;
+    st.m_txBytes = wgStats.txBytes;
+    QMetaObject::invokeMethod(m_parent.get(), "statusUpdated",
+                              Q_ARG(ControllerStatus, st));
+  }];
+
+  return (error != nil);
 }
 
 @end
