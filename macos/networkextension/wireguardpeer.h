@@ -28,13 +28,19 @@ extern "C" struct wireguard_tunnel;
 
 - (void)stopWithReason:(NEProviderStopReason)reason;
 
-- (void)cancelWithError:(NSError*)error;
-
 - (void)renegotiate:(void (^)(NSError* error))completionHandler;
 
 - (void)writePacket:(int)protocol withData:(NSData*)data;
 
 @property(strong, readonly, getter=getStatus) WgStatus* status;
+@property(strong, readonly) NSString* publicKey;
+@property(strong, atomic) NSDate* lastHandshake;
+@property(strong, atomic) NSError* socketError;
 @property(strong, readonly) NSObject<WgTransport>* transport;
 @property(assign) int tunfd;
+@end
+
+@interface WgHandshakeOperation : NSOperation
++ (id)handshakeWithPeer:(WireguardPeer*)peer
+      completionHandler:(void (^)(NSError* error))completionHandler;
 @end
