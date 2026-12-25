@@ -113,16 +113,29 @@ function(generate_translations_target TARGET_NAME ASSETS_DIRECTORY TRANSLATIONS_
             set(INCLUDE_UNTRANSLATED "-no-untranslated")
         endif()
 
+        # Some locales may not have extras.xliff yet (e.g. a newly added
+        # language): skip it, untranslated strings fall back at runtime.
+        set(LOCALE_XLIFF_FILES ${TRANSLATIONS_DIRECTORY}/${LOCALE}/mozillavpn.xliff)
+        if(EXISTS ${TRANSLATIONS_DIRECTORY}/${LOCALE}/extras.xliff)
+            list(APPEND LOCALE_XLIFF_FILES ${TRANSLATIONS_DIRECTORY}/${LOCALE}/extras.xliff)
+        else()
+            message(WARNING "Missing extras.xliff for locale ${LOCALE}")
+        endif()
+        set(LOCALE_XLIFF_INPUTS)
+        foreach(XLIFF_FILE ${LOCALE_XLIFF_FILES})
+            list(APPEND LOCALE_XLIFF_INPUTS -i ${XLIFF_FILE})
+        endforeach()
+
         add_custom_command(
             OUTPUT ${GENERATED_DIR}/mozillavpn_${LOCALE}.ts
             MAIN_DEPENDENCY ${TRANSLATIONS_DIRECTORY}/${LOCALE}/mozillavpn.xliff
             DEPENDS
                 ${GENERATED_DIR}/i18nstrings_p.cpp
-                ${TRANSLATIONS_DIRECTORY}/${LOCALE}/extras.xliff
+                ${LOCALE_XLIFF_FILES}
             COMMAND ${QT_LUPDATE_EXECUTABLE} -target-language ${LOCALE} ${GENERATED_DIR}/i18nstrings_p.cpp -ts ${GENERATED_DIR}/mozillavpn_${LOCALE}.ts
             COMMAND ${QT_LCONVERT_EXECUTABLE} -verbose -o ${GENERATED_DIR}/mozillavpn_${LOCALE}.ts
                             -if ts -i ${GENERATED_DIR}/mozillavpn_${LOCALE}.ts ${INCLUDE_UNTRANSLATED}
-                            -if xlf -i ${TRANSLATIONS_DIRECTORY}/${LOCALE}/mozillavpn.xliff -i ${TRANSLATIONS_DIRECTORY}/${LOCALE}/extras.xliff
+                            -if xlf ${LOCALE_XLIFF_INPUTS}
         )
 
         add_custom_command(
