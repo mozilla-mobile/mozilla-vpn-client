@@ -353,7 +353,7 @@ void LogHandler::retrieveLogs() {
 
   QBuffer* buffer = new QBuffer();
   buffer->open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text);
-  connect(buffer, &QIODevice::aboutToClose, this, [&]() {
+  connect(buffer, &QIODevice::aboutToClose, this, [this, buffer]() {
     emit logsReady(buffer->data());
     buffer->deleteLater();
   });

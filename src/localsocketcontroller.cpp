@@ -361,21 +361,21 @@ void LocalSocketController::write(const QJsonObject& message,
   m_socket->flush();
 }
 
-void LocalSocketController::clearTimeout(const QString& responseType) {
+void LocalSocketController::clearTimeout(const QString& respType) {
   // We assume that responses arrive in the same order, the local socket
   // API has no mechanism to detect out-of-order responses, and any change
   // here to add such a mechanism would risk a compatibility issue.
-  for (QTimer* t : m_responseTimeouts) {
-    QVariant timerResponseType = t->property("responseType");
-    if (timerResponseType.typeId() != QMetaType::QString) {
-      continue;
+  bool found = false;
+  m_responseTimeouts.removeIf([respType, &found](QTimer* timer) {
+    QVariant qv = timer->property("responseType");
+    if (found || (qv.typeId() != QMetaType::QString) ||
+        (qv.toString() != respType)) {
+      return false;
     }
-    if (timerResponseType.toString() != responseType) {
-      continue;
-    }
-    m_responseTimeouts.removeOne(t);
-    delete t;
-  }
+    found = true;
+    delete timer;
+    return true;
+  });
 }
 
 void LocalSocketController::clearAllTimeouts() {
