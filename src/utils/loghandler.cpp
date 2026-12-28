@@ -315,9 +315,13 @@ void LogHandler::openLogFile(const QMutexLocker<QMutex>& proofOfLock) {
     return;
   }
 
+  // Remove any backup leftover, QFile::rename() will not overwrite an existing
+  // file.
+  QFile::remove(s_filename + ".bak");
+
   // Rename the log file, and delete it when finished.
   if (!file->rename(s_filename + ".bak")) {
-    setLogDevice(file, proofOfLock);
+    delete file;
     return;
   }
   auto guard = qScopeGuard([file] {
