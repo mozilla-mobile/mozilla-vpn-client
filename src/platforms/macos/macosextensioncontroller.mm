@@ -20,7 +20,7 @@
 #include "wgstatus.h"
 
 #if __has_feature(objc_arc)
-#error "This file requires compiation under manual reference counting."
+#error "This file requires compilation under manual reference counting."
 #endif
 
 // An extension loader - used to forward Obj-C messages back to Qt.
@@ -560,14 +560,15 @@ didFinishWithResult:(OSSystemExtensionRequestResult) result {
 }
 
 - (BOOL)checkStatus:(NETunnelProviderSession *)session
-        returnError:(NSError**)error {
+        returnError:(NSError**)returnError {
   NSKeyedArchiver* msg = [[NSKeyedArchiver alloc] initRequiringSecureCoding:YES];
   [msg autorelease];
   [msg encodeObject:@"status" forKey:@"action"];
   [msg finishEncoding];
 
+  NSError* error = nil;
   [session sendProviderMessage:msg.encodedData
-                   returnError:error
+                   returnError:&error
                responseHandler:^(NSData* response){
     NSError* decodeError = nil;
     NSKeyedUnarchiver* archive = [NSKeyedUnarchiver alloc];
@@ -611,6 +612,9 @@ didFinishWithResult:(OSSystemExtensionRequestResult) result {
                               Q_ARG(ControllerStatus, st));
   }];
 
+  if (returnError != nil) {
+    *returnError = error;
+  }
   return (error != nil);
 }
 
