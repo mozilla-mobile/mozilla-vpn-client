@@ -15,4 +15,8 @@ class TestLogger final : public TestHelper {
   void logHandler();
 
   void logTruncation();
+
+  void logTruncationStaleBackup();
+
+  void logTruncationRenameFailure();
 };

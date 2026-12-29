@@ -55,9 +55,10 @@ void TestLogger::logTruncation() {
 
   // Keep track of how much data was written.
   qsizetype total = 0;
-  QObject::connect(
+  auto connection = QObject::connect(
       LogHandler::instance(), &LogHandler::logEntryAdded, this,
       [&total](const QByteArray& msg, LogLevel level) { total += msg.size(); });
+  auto disconnectGuard = qScopeGuard([&] { QObject::disconnect(connection); });
 
   // Log truncation is somewhat inexact, and can vary by a line or two in either
   // direction.
@@ -111,4 +112,82 @@ void TestLogger::logTruncation() {
           (LogHandler::LOG_MAX_FILE_SIZE / 2) - EPSILON - NEWLINE_SHRINKAGE);
   QVERIFY(logBuffer.size() < (LogHandler::LOG_MAX_FILE_SIZE / 2) + EPSILON);
   QVERIFY(logBuffer.last(EPSILON).contains("REDRUM"));
+}
+
+// An oversize log next to a leftover backup used to hang the app at startup.
+void TestLogger::logTruncationStaleBackup() {
+  LogHandler* lh = LogHandler::instance();
+  qInstallMessageHandler(LogHandler::messageQTHandler);
+
+  const QString backupName = LogHandler::s_filename + ".bak";
+  QFile backup(backupName);
+  QVERIFY(backup.open(QIODevice::WriteOnly));
+  backup.write("stale");
+  backup.close();
+
+  QFile log(LogHandler::s_filename);
+  QVERIFY(log.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  while (log.size() < LogHandler::LOG_MAX_FILE_SIZE) {
+    log.write("All work and no play makes Jack a dull boy\n");
+  }
+  log.close();
+
+  // Re-open the log, as if the app was starting.
+  {
+    QMutexLocker<QMutex> lock(&lh->m_mutex);
+    lh->openLogFile(lock);
+  }
+  Logger l("test");
+  l.info() << "REDRUM";
+
+  QVERIFY(!QFile::exists(backupName));
+  QVERIFY(QFileInfo(LogHandler::s_filename).size() <
+          LogHandler::LOG_MAX_FILE_SIZE);
+
+  QByteArray buffer;
+  QTextStream out(&buffer);
+  lh->writeLogs(out);
+  out.flush();
+  QVERIFY(buffer.startsWith("All work"));
+  QVERIFY(buffer.contains("REDRUM"));
+}
+
+// If the log can't be renamed, we should continue on without a log file.
+void TestLogger::logTruncationRenameFailure() {
+  LogHandler* lh = LogHandler::instance();
+  qInstallMessageHandler(LogHandler::messageQTHandler);
+
+  // A non-empty directory can't be removed as a file, nor overwritten.
+  const QString backupName = LogHandler::s_filename + ".bak";
+  QVERIFY(QDir().mkpath(backupName + "/subdir"));
+  auto guard = qScopeGuard([&] { QDir(backupName).removeRecursively(); });
+
+  QFile log(LogHandler::s_filename);
+  QVERIFY(log.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  log.write(QByteArray(LogHandler::LOG_MAX_FILE_SIZE, 'x'));
+  log.close();
+
+  // Re-open the log, as if the app was starting.
+  {
+    QMutexLocker<QMutex> lock(&lh->m_mutex);
+    lh->openLogFile(lock);
+  }
+  Logger l("test");
+  l.info() << "This should not hang";
+  QCOMPARE(QFileInfo(LogHandler::s_filename).size(),
+           LogHandler::LOG_MAX_FILE_SIZE);
+
+  // Truncation works again once the backup is out of the way.
+  QVERIFY(QDir(backupName).removeRecursively());
+  {
+    QMutexLocker<QMutex> lock(&lh->m_mutex);
+    lh->openLogFile(lock);
+  }
+  l.info() << "REDRUM";
+
+  QByteArray buffer;
+  QTextStream out(&buffer);
+  lh->writeLogs(out);
+  out.flush();
+  QVERIFY(buffer.contains("REDRUM"));
 }

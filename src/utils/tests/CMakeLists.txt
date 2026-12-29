@@ -36,3 +36,5 @@ foreach(UTEST_TARGET ${UTEST_ALL_TARGETS})
     set_property(TEST ${UTEST_TARGET} PROPERTY LABELS unit)
     set_property(TEST ${UTEST_TARGET} PROPERTY ENVIRONMENT LANG="en" LANGUAGE="en")
 endforeach()
+
+set_property(TEST utest-logger PROPERTY TIMEOUT 60)
