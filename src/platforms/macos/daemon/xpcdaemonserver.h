@@ -9,8 +9,11 @@
 
 #include <QAtomicInt>
 #include <QObject>
+#include <QtDarwinHelpers>
 
 #include "daemon/daemon.h"
+
+Q_FORWARD_DECLARE_OBJC_CLASS(NSXPCConnection);
 
 class XpcDaemonServer final : public QObject {
   Q_OBJECT
@@ -28,7 +31,8 @@ class XpcDaemonSession final : public QObject {
   Q_OBJECT
 
  public:
-  XpcDaemonSession(Daemon* daemon, void* connection);
+  XpcDaemonSession(Daemon* daemon, NSXPCConnection* connection);
+  ~XpcDaemonSession();
 
   template <typename T>
   T invokeDaemon(T (Daemon::*method)(void));
@@ -44,7 +48,7 @@ class XpcDaemonSession final : public QObject {
   void invokeClient(SEL selector, T arg);
 
   QAtomicInt m_backlog;
-  void* m_connection = nullptr;
+  NSXPCConnection* m_connection = nullptr;
 };
 
 #endif  // XPCDAEMONSERVER_H

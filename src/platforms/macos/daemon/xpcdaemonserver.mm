@@ -202,18 +202,24 @@ shouldAcceptNewConnection:(NSXPCConnection *) newConnection {
 
 @end
 
-XpcDaemonSession::XpcDaemonSession(Daemon* daemon, void* connection)
-    : QObject(nullptr), m_connection(connection) {
+XpcDaemonSession::XpcDaemonSession(Daemon* daemon, NSXPCConnection* connection)
+    : QObject(nullptr) {
   connect(daemon, &Daemon::connected, this, &XpcDaemonSession::connected);
   connect(daemon, &Daemon::disconnected, this, &XpcDaemonSession::disconnected);
   connect(daemon, &Daemon::backendFailure, this,
           &XpcDaemonSession::backendFailure);
+
+  m_connection = [connection retain];
 
   // Move this object to the same thread as the daemon, and make it our parent.
   // The XPC connection runs in its own thread, so it lacks a Qt event loop to
   // process signals.
   moveToThread(daemon->thread());
   setParent(daemon);
+}
+
+XpcDaemonSession::~XpcDaemonSession() {
+  [m_connection release];
 }
 
 // This wrapper allows us to invoke a method on the daemon class across thread
@@ -240,32 +246,30 @@ T XpcDaemonSession::invokeDaemon(T (Daemon::*method)(void)) {
 // detect if the client has stopped processing messages, in which case we might
 // need to abandon the connection in order to prevent memory leaks.
 void XpcDaemonSession::invokeClient(SEL selector) {
-  NSXPCConnection* conn = static_cast<NSXPCConnection*>(m_connection);
   if (m_backlog.fetchAndAddOrdered(1) > XPC_SESSION_MAX_BACKLOG) {
-    [conn invalidate];
+    [m_connection invalidate];
     return;
   }
 
-  [[conn remoteObjectProxy] performSelector:selector];
-  [conn scheduleSendBarrierBlock:^{ m_backlog.fetchAndSubOrdered(1); }];
+  [[m_connection remoteObjectProxy] performSelector:selector];
+  [m_connection scheduleSendBarrierBlock:^{ m_backlog.fetchAndSubOrdered(1); }];
 }
 
 // Same as above - but it can take an argument.
 template <typename T>
 void XpcDaemonSession::invokeClient(SEL selector, T arg) {
-  NSXPCConnection* conn = static_cast<NSXPCConnection*>(m_connection);
   if (m_backlog.fetchAndAddOrdered(1) > XPC_SESSION_MAX_BACKLOG) {
-    [conn invalidate];
+    [m_connection invalidate];
     return;
   }
 
-  NSObject* remote = [conn remoteObjectProxy];
+  NSObject* remote = [m_connection remoteObjectProxy];
   NSMethodSignature* sig = [remote methodSignatureForSelector:selector];
   NSInvocation* invocation = [NSInvocation invocationWithMethodSignature:sig];
   [invocation setSelector:selector];
   [invocation setArgument:&arg atIndex:2];
   [invocation invokeWithTarget:remote];
-  [conn scheduleSendBarrierBlock:^{ m_backlog.fetchAndSubOrdered(1); }];
+  [m_connection scheduleSendBarrierBlock:^{ m_backlog.fetchAndSubOrdered(1); }];
 }
 
 void XpcDaemonSession::connected(const QString& pubkey) {
