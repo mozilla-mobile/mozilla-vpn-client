@@ -4,6 +4,7 @@
 
 #include "controllerimpl.h"
 
+#include "daemon/daemonerrors.h"
 #include "logger.h"
 
 namespace {
@@ -15,4 +16,27 @@ void ControllerImpl::getBackendLogs(QIODevice* device) {
   QString reply = QString("Backend logs are not supported with %1").arg(name);
   device->write(reply.toUtf8());
   device->close();
+}
+
+Controller::ErrorCode ControllerImpl::mapDaemonError(unsigned int code) {
+  switch (static_cast<DaemonError>(code)) {
+    case DaemonError::ERROR_NONE:
+      return Controller::ErrorNone;
+    case DaemonError::ERROR_FATAL:
+      return Controller::ErrorFatal;
+
+    case DaemonError::ERROR_SPLIT_TUNNEL_INIT_FAILURE:
+      return Controller::ErrorSplitTunnelInit;
+    case DaemonError::ERROR_SPLIT_TUNNEL_START_FAILURE:
+      return Controller::ErrorSplitTunnelStart;
+    case DaemonError::ERROR_SPLIT_TUNNEL_EXCLUDE_FAILURE:
+      return Controller::ErrorSplitTunnelExclude;
+
+    case DaemonError::ERROR_OBFUSCATOR_CRASHED:
+      return Controller::ErrorFatal;
+    case DaemonError::ERROR_ACTIVATION_FAILURE:
+      return Controller::ErrorFatal;
+    default:
+      return Controller::ErrorFatal;
+  }
 }

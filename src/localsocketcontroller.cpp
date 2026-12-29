@@ -308,7 +308,7 @@ void LocalSocketController::parseCommand(const QByteArray& command) {
 
   if (type == "backendFailure") {
     int errorCode = obj.value("errorCode").toInt(Controller::ErrorNone);
-    emit backendFailure(static_cast<Controller::ErrorCode>(errorCode));
+    emit backendFailure(mapDaemonError(errorCode));
     return;
   }
 
