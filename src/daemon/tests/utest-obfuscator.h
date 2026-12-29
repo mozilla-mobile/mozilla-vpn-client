@@ -20,6 +20,7 @@ class TestObfuscator : public TestDaemon {
 
   void startupFailure();
   void crash();
+  void restart();
 };
 
 #endif  // UTEST_OBFUSCATOR_H

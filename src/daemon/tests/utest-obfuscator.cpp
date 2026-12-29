@@ -155,3 +155,21 @@ void TestObfuscator::crash() {
   QTRY_VERIFY_WITH_TIMEOUT(!m_failureEvents.isEmpty(), 5000);
   QCOMPARE(m_failureEvents.takeFirst(), DaemonError::ERROR_OBFUSCATOR_CRASHED);
 }
+
+void TestObfuscator::restart() {
+  // Start with the activation test
+  activate();
+  QVERIFY(m_failureEvents.isEmpty());
+
+  // Restart the obfuscator.
+  qint64 beforePid = obfuscator()->processId();
+  quint64 beforePort = obfuscator()->localPort();
+  QVERIFY(obfuscator()->restart());
+
+  // The process ID should have changed, but the port must remain the same.
+  QCOMPARE_NE(obfuscator()->processId(), beforePid);
+  QCOMPARE(obfuscator()->localPort(), beforePort);
+
+  // Make sure there were no failure events reported during the restart.
+  QVERIFY(m_failureEvents.isEmpty());
+}
