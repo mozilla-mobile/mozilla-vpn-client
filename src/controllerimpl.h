@@ -91,6 +91,10 @@ class ControllerImpl : public QObject {
   virtual void sendUpdatedConfig(InterfaceConfig& entryConfig,
                                  InterfaceConfig& exitConfig) {};
 
+  // Helper method to convert the DaemonError codes into their corresponding
+  // Controller::Error enumeration.
+  static Controller::ErrorCode mapDaemonError(unsigned int code);
+
  signals:
   // This signal is emitted when the controller is initialized. Note that the
   // VPN tunnel can be already active. In this case, "connected" should be set

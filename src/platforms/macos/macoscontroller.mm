@@ -350,7 +350,7 @@ void MacOSController::forceDaemonCrash() {
 }
 
 - (void)backendFailure:(NSUInteger)reason {
-  Controller::ErrorCode errorCode = static_cast<Controller::ErrorCode>(reason);
+  Controller::ErrorCode errorCode = ControllerImpl::mapDaemonError(reason);
   QMetaObject::invokeMethod(self.parent, "backendFailure",
                             Q_ARG(Controller::ErrorCode, errorCode));
 }
