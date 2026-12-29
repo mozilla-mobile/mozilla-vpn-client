@@ -6,10 +6,11 @@
 
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QStringList>
-#include <QTimer>
 
 #include "leakdetector.h"
 #include "logger.h"
@@ -30,10 +31,12 @@ QProcessObfuscator::QProcessObfuscator(const QString& path,
 
   m_process.setProgram(path);
   m_process.setProcessChannelMode(QProcess::SeparateChannels);
-  connect(&m_process, &QProcess::readyReadStandardError, this,
-          &QProcessObfuscator::stderrReady);
-  connect(&m_process, &QProcess::readyReadStandardOutput, this,
-          &QProcessObfuscator::stdoutReady);
+
+  // Ensure the log connections are terminated on shutdown.
+  connect(&m_process, &QProcess::finished, this, [this]() {
+    disconnect(&m_process, &QProcess::readyReadStandardError, this, nullptr);
+    disconnect(&m_process, &QProcess::readyReadStandardOutput, this, nullptr);
+  });
 }
 
 bool QProcessObfuscator::start() { return launch(0); }
@@ -61,28 +64,47 @@ bool QProcessObfuscator::launch(quint16 listenPort) {
     args << QStringLiteral("--listen-port") << QString::number(listenPort);
   }
 
-  QTimer deadline;
-  deadline.setSingleShot(true);
-  deadline.start(OBFUSCATOR_PROC_TIMEOUT_MS);
-
-  QEventLoop loop;
-  connect(this, &QProcessObfuscator::started, &loop, &QEventLoop::exit);
-  connect(&deadline, &QTimer::timeout, &loop, &QEventLoop::quit);
-  connect(&m_process, &QProcess::finished, &loop, &QEventLoop::quit);
-  connect(&m_process, &QProcess::errorOccurred, &loop,
-          [&](QProcess::ProcessError) {
-            logger.error() << "Failed to start obfuscator process"
-                           << m_process.errorString();
-            loop.exit();
-          });
+  QDeadlineTimer deadline(OBFUSCATOR_PROC_TIMEOUT_MS);
 
   logger.debug() << "Starting obfuscator";
   m_process.setArguments(args);
   m_process.start();
-  m_localPort = loop.exec();
-  if (m_localPort) {
+  if (!m_process.waitForStarted(OBFUSCATOR_PROC_TIMEOUT_MS)) {
+    logger.error() << "Failed to start obfuscator process"
+                   << m_process.errorString();
+    return false;
+  }
+
+  // Hook on the started() signal to detect when the port has been
+  // announced and this method can return.
+  bool done = false;
+  auto conn = connect(this, &QProcessObfuscator::started, this,
+                      [&done](quint16 p) { done = true; },
+                      Qt::SingleShotConnection);
+  auto guard = qScopeGuard([this, conn]() { disconnect(conn); });
+
+  // Manually process the output streams from the process until a
+  // port announcement is made.
+  while (!deadline.hasExpired()) {
+    if (!m_process.waitForReadyRead(deadline.remainingTime())) {
+      break;
+    }
+
+    // Process the stderr and stdout streams.
+    stderrReady();
+    stdoutReady();
+    if (!done) {
+      continue;
+    }
+
+    // The obfuscator has started successfully.
+    connect(&m_process, &QProcess::readyReadStandardError, this,
+            &QProcessObfuscator::stderrReady);
+    connect(&m_process, &QProcess::readyReadStandardOutput, this,
+            &QProcessObfuscator::stdoutReady);
     connect(&m_process, &QProcess::finished, this,
-            &QProcessObfuscator::processFinished);
+            &QProcessObfuscator::processFinished,
+            Qt::SingleShotConnection);
     return true;
   }
 
@@ -94,7 +116,7 @@ bool QProcessObfuscator::launch(quint16 listenPort) {
 
 void QProcessObfuscator::stderrReady() {
   m_process.setReadChannel(QProcess::StandardError);
-  for (;;) {
+  while (m_process.canReadLine()) {
     QString line = QString::fromUtf8(m_process.readLine());
     if (line.isEmpty()) {
       break;
@@ -107,13 +129,14 @@ void QProcessObfuscator::stdoutReady() {
   static const QString prefix("listening on 127.0.0.1:");
 
   m_process.setReadChannel(QProcess::StandardOutput);
-  for (;;) {
+  while (m_process.canReadLine()) {
     QString line = QString::fromUtf8(m_process.readLine());
     if (line.isEmpty()) {
       break;
     }
     if (line.startsWith(prefix)) {
-      emit started(line.sliced(prefix.length()).toUShort());
+      m_localPort = line.sliced(prefix.length()).toUShort();
+      emit started(m_localPort);
     }
     logger.info() << line;
   }
