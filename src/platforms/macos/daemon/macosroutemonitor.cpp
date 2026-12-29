@@ -20,9 +20,14 @@
 #include <QProcess>
 #include <QScopeGuard>
 #include <QTimer>
+#include <QtMinMax>
 
 #include "leakdetector.h"
 #include "logger.h"
+
+#ifndef RTMSG_MIN
+#  define RTMSG_MIN sizeof(long)
+#endif
 
 #ifndef RTMSG_NEXT
 #  define RTMSG_NEXT(_rtm_) \
@@ -77,8 +82,12 @@ void MacosRouteMonitor::handleRtmDelete(const struct rt_msghdr* rtm,
                                         const QByteArray& payload) {
   QList<QByteArray> addrlist = parseAddrList(payload);
 
-  // Ignore routing changes on the tunnel interface.
-  if (rtm->rtm_index == m_ifindex) {
+  // Ignore error messages, which should have no effect on the kernel's routes.
+  if (rtm->rtm_errno != 0) {
+    return;
+  }
+  // Ignore route changes that we caused, or routes on the tunnel interface.
+  if ((rtm->rtm_pid == getpid()) || (rtm->rtm_index == m_ifindex)) {
     return;
   }
 
@@ -163,6 +172,10 @@ void MacosRouteMonitor::handleRtmUpdate(const struct rt_msghdr* rtm,
   int ifindex = rtm->rtm_index;
   char ifname[IF_NAMESIZE] = "null";
 
+  // Ignore error messages, which should have no effect on the kernel's routes.
+  if (rtm->rtm_errno != 0) {
+    return;
+  }
   // We expect all useful routes to contain a destination, netmask and gateway.
   if (!(rtm->rtm_addrs & RTA_DST) || !(rtm->rtm_addrs & RTA_GATEWAY) ||
       !(rtm->rtm_addrs & RTA_NETMASK) || (addrlist.count() < 3)) {
@@ -174,10 +187,7 @@ void MacosRouteMonitor::handleRtmUpdate(const struct rt_msghdr* rtm,
     return;
   }
   // Ignore route changes that we caused, or routes on the tunnel interface.
-  if (rtm->rtm_index == m_ifindex) {
-    return;
-  }
-  if ((rtm->rtm_pid == getpid()) && (rtm->rtm_type != RTM_GET)) {
+  if ((rtm->rtm_pid == getpid()) || (rtm->rtm_index == m_ifindex)) {
     return;
   }
 
@@ -218,17 +228,17 @@ void MacosRouteMonitor::handleRtmUpdate(const struct rt_msghdr* rtm,
       reinterpret_cast<const struct sockaddr*>(addrlist[2].constData());
   if (sa->sa_family == AF_INET) {
     struct sockaddr_in sin;
-    Q_ASSERT(sa->sa_len <= sizeof(sin));
+    size_t len = qMin(sa->sa_len, sizeof(sin));
     memset(&sin, 0, sizeof(sin));
-    memcpy(&sin, sa, sa->sa_len);
+    memcpy(&sin, sa, len);
     if (memcmpzero(&sin.sin_addr, sizeof(sin.sin_addr)) != 0) {
       return;
     }
   } else if (sa->sa_family == AF_INET6) {
     struct sockaddr_in6 sin6;
-    Q_ASSERT(sa->sa_len <= sizeof(sin6));
+    size_t len = qMin(sa->sa_len, sizeof(sin6));
     memset(&sin6, 0, sizeof(sin6));
-    memcpy(&sin6, sa, sa->sa_len);
+    memcpy(&sin6, sa, len);
     if (memcmpzero(&sin6.sin6_addr, sizeof(sin6.sin6_addr)) != 0) {
       return;
     }
@@ -306,6 +316,10 @@ void MacosRouteMonitor::rtsockReady() {
   struct rt_msghdr* end = reinterpret_cast<struct rt_msghdr*>(&buf[len]);
   while (rtm < end) {
     // Ensure the message fits within the buffer
+    size_t remainder = (uint8_t *)end - (uint8_t *)rtm;
+    if (remainder < RTMSG_MIN) {
+      break;
+    }
     if (RTMSG_NEXT(rtm) > end) {
       logger.debug() << "Routing message overflowed with length"
                      << rtm->rtm_msglen;
@@ -324,10 +338,6 @@ void MacosRouteMonitor::rtsockReady() {
         handleRtmDelete(rtm, message);
         break;
       case RTM_CHANGE:
-        message.remove(0, sizeof(struct rt_msghdr));
-        handleRtmUpdate(rtm, message);
-        break;
-      case RTM_GET:
         message.remove(0, sizeof(struct rt_msghdr));
         handleRtmUpdate(rtm, message);
         break;
