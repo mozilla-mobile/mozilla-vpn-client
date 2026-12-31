@@ -315,9 +315,13 @@ void LogHandler::openLogFile(const QMutexLocker<QMutex>& proofOfLock) {
     return;
   }
 
+  // Remove any backup leftover, QFile::rename() will not overwrite an existing
+  // file.
+  QFile::remove(s_filename + ".bak");
+
   // Rename the log file, and delete it when finished.
   if (!file->rename(s_filename + ".bak")) {
-    setLogDevice(file, proofOfLock);
+    delete file;
     return;
   }
   auto guard = qScopeGuard([file] {
@@ -353,7 +357,7 @@ void LogHandler::retrieveLogs() {
 
   QBuffer* buffer = new QBuffer();
   buffer->open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text);
-  connect(buffer, &QIODevice::aboutToClose, this, [&]() {
+  connect(buffer, &QIODevice::aboutToClose, this, [this, buffer]() {
     emit logsReady(buffer->data());
     buffer->deleteLater();
   });

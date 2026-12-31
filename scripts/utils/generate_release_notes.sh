@@ -27,6 +27,8 @@ WORKSPACE_ROOT="$( cd "$(dirname "$0")/../.." ; pwd -P )"
 TRANSLATIONS_DIRECTORY="$WORKSPACE_ROOT/3rdparty/i18n"
 XLIFF_FILE_NAME="strings.xliff"
 
+BULLET_REGEX='.*(pr|vpn)[0-9]{4,5}.*'
+
 RELEASE_NOTES_FILE="$WORKSPACE_ROOT/release_notes.txt"
 rm $RELEASE_NOTES_FILE
 touch $RELEASE_NOTES_FILE
@@ -105,7 +107,7 @@ do
     if [ "$LANGUAGE_CODE" == "en-US" ]; then
         for BLOCK_ID in "${BLOCK_IDS[@]}"
         do
-          if [[ ($BLOCK_ID == *"bullet"* || $BLOCK_ID == *"Bullet"*) && $BLOCK_ID != *"generalUpdateBulletIntro"* ]]; then
+          if [[ ($BLOCK_ID == *"bullet"* || $BLOCK_ID == *"Bullet"* || $BLOCK_ID =~ $BULLET_REGEX) && $BLOCK_ID != *"generalUpdateBulletIntro"* ]]; then
             TRANSLATED_TEXT+="- "
           fi
           TRANSLATED_TEXT+=$(xmlstarlet sel \
@@ -117,7 +119,7 @@ do
     else
         for BLOCK_ID in "${BLOCK_IDS[@]}"
         do
-          if [[ ($BLOCK_ID == *"bullet"* || $BLOCK_ID == *"Bullet"*) && $BLOCK_ID != *"generalUpdateBulletIntro"* ]]; then
+          if [[ ($BLOCK_ID == *"bullet"* || $BLOCK_ID == *"Bullet"* || $BLOCK_ID =~ $BULLET_REGEX) && $BLOCK_ID != *"generalUpdateBulletIntro"* ]]; then
             TRANSLATED_TEXT+="- "
           fi
           POTENTIAL_TRANSLATION=$(xmlstarlet sel \

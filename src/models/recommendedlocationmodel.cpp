@@ -11,8 +11,10 @@
 #include "logger.h"
 #include "models/location.h"
 #include "models/servercountrymodel.h"
+#include "models/serverdata.h"
 #include "mozillavpn.h"
 #include "serverlatency.h"
+#include "settingsholder.h"
 
 namespace {
 Logger logger("RecommendedLocationModel");
@@ -50,6 +52,8 @@ void RecommendedLocationModel::initialize() {
   connect(MozillaVPN::instance()->serverCountryModel(),
           &ServerCountryModel::changed, this,
           &RecommendedLocationModel::refreshModel);
+  connect(SettingsHolder::instance(), &SettingsHolder::obfuscationPolicyChanged,
+          this, &RecommendedLocationModel::refreshModel);
 }
 
 void RecommendedLocationModel::refreshModel() {
@@ -83,7 +87,9 @@ QList<const ServerCity*> RecommendedLocationModel::recommendedLocationsRaw(
 
 // static
 QList<QPointer<ServerCity>> RecommendedLocationModel::recommendedLocations(
-    unsigned int maxResults) {
+    unsigned int maxResults, bool requireSelectedObfuscation) {
+  ServerData* serverData = MozillaVPN::instance()->serverData();
+
   double latencyScale = MozillaVPN::instance()->serverLatency()->avgLatency();
   if (latencyScale < 100.0) {
     latencyScale = 100.0;
@@ -96,6 +102,12 @@ QList<QPointer<ServerCity>> RecommendedLocationModel::recommendedLocations(
 
   for (const ServerCity& city :
        MozillaVPN::instance()->serverCountryModel()->cities()) {
+    if (requireSelectedObfuscation &&
+        !serverData->cityOffersSelectedObfuscationMethod(city.country(),
+                                                         city.name())) {
+      continue;
+    }
+
     double cityRanking = city.connectionScore() * 256.0;
 
     // For tiebreaking, use the geographic distance and latency.
@@ -127,6 +139,9 @@ QList<QPointer<ServerCity>> RecommendedLocationModel::recommendedLocations(
 // static
 const ServerCity* RecommendedLocationModel::pickBest() {
   auto list = RecommendedLocationModel::recommendedLocations(1);
+  if (list.isEmpty()) {
+    list = RecommendedLocationModel::recommendedLocations(1, false);
+  }
   if (list.isEmpty()) {
     return nullptr;
   }

@@ -594,6 +594,10 @@ auto Controller::setupConfigs(
         obfuscationMethod == Server::ObfuscationMethod::LWO
             ? Server::ObfuscationMethod::LWO
             : Server::ObfuscationMethod::NoObfuscation;
+    if (exitConfig.m_obfuscationMethod == Server::ObfuscationMethod::LWO) {
+      exitConfig.m_lwoVersion = exitServer.supportsLwoV2() ? 2 : 1;
+      logger.info() << "LWO version set to" << exitConfig.m_lwoVersion;
+    }
   }
 
   m_serverData.setEntryServerPublicKey(entryPublicKey);
@@ -937,6 +941,10 @@ Controller::SplitTunnelSupport Controller::splitTunnelSupport() const {
     // depending on whether split tunnel is supported.
     return SplitTunnelUnsupported;
   }
+}
+
+bool Controller::multihopSupported() const {
+  return m_impl && m_impl->multihopSupported();
 }
 
 bool Controller::obfuscationSupported() const {

@@ -91,6 +91,12 @@ class ServerData final : public QObject {
   bool serverLocatedInUserCountry();
   bool supportsCurrentObfuscationMethod();
 
+  Q_INVOKABLE bool currentCityOffersObfuscationMethod(
+      SettingsHolder::ObfuscationPolicy obfuscationPolicy);
+
+  Q_INVOKABLE bool cityOffersSelectedObfuscationMethod(
+      const QString& countryCode, const QString& cityName);
+
   const QString& previousExitCountryCode() const {
     return m_previousExitCountryCode;
   }
@@ -124,6 +130,9 @@ class ServerData final : public QObject {
   void serverChanged();
 
  private:
+  // True for single hop and for Mullvad's multihop false for native multihop.
+  bool obfuscationOnExitHop() const;
+
   bool settingsChanged();
   const Server& entryServer() const;
   const Server& exitServer() const;

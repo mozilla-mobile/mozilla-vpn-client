@@ -40,6 +40,7 @@ qt_add_qml_module(mozillavpn-ui
         screens/home/servers/ServerLatencyIndicator.qml
         screens/home/servers/ServerList.qml
         screens/home/servers/ServerListToggle.qml
+        screens/home/servers/UnavailableLocationsSection.qml
         screens/home/ViewHome.qml
         screens/home/ViewMultiHop.qml
         screens/home/ViewServers.qml

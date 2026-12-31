@@ -215,7 +215,7 @@ describe('Addons', function() {
         message => message.startsWith('message_disabled'));
 
     await vpn.waitForQueryAndClick(queries.navBar.MESSAGES.visible());
-    await vpn.waitForQuery(queries.screenMessaging.SCREEN.visible());
+    await vpn.waitForQuery(queries.screenMessaging.SCREEN.ready());
     await vpn.waitForQueryAndClick(
         queries.screenMessaging.messageItem('message_disabled').visible());
     await vpn.waitForQuery(
@@ -223,7 +223,7 @@ describe('Addons', function() {
 
     // Changing the language to change the addon condition state.
     await vpn.setSetting('languageCode', 'it');
-    await vpn.waitForQuery(queries.screenMessaging.SCREEN.visible());
+    await vpn.waitForQuery(queries.screenMessaging.SCREEN.ready());
 
     // Resetting the language to 'en' to show the message again
     await vpn.setSetting('languageCode', 'en');
@@ -302,7 +302,7 @@ describe('Addons', function() {
                            10) > 0));
 
               await vpn.waitForQueryAndClick(queries.navBar.MESSAGES.visible());
-              await vpn.waitForQuery(queries.screenMessaging.SCREEN.visible());
+              await vpn.waitForQuery(queries.screenMessaging.SCREEN.ready());
 
               // Check timestamp
               let expectedTimestamp

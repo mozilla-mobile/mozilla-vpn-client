@@ -33,16 +33,6 @@ LocalSocketController::LocalSocketController(const QString& path)
     : m_path(path) {
   MZ_COUNT_CTOR(LocalSocketController);
 
-  m_socket = new QLocalSocket(this);
-  connect(m_socket, &QLocalSocket::connected, this,
-          &LocalSocketController::daemonConnected);
-  connect(m_socket, &QLocalSocket::disconnected, this,
-          [&] { errorOccurred(QLocalSocket::PeerClosedError); });
-  connect(m_socket, &QLocalSocket::errorOccurred, this,
-          &LocalSocketController::errorOccurred);
-  connect(m_socket, &QLocalSocket::readyRead, this,
-          &LocalSocketController::readData);
-
   m_initializingInterval = CONNECTION_RETRY_INITIAL_MSEC;
   m_initializingTimer.setSingleShot(true);
   connect(&m_initializingTimer, &QTimer::timeout, this,
@@ -98,8 +88,25 @@ void LocalSocketController::initializeInternal() {
   }
   m_daemonState = eInitializing;
 
+  // Drop the previous socket, if any.
+  if (m_socket) {
+    m_socket->disconnect(this);
+    m_socket->abort();
+    m_socket->deleteLater();
+    m_socket = nullptr;
+  }
+
+  m_socket = new QLocalSocket(this);
+  connect(m_socket, &QLocalSocket::connected, this,
+          &LocalSocketController::daemonConnected);
+  connect(m_socket, &QLocalSocket::disconnected, this,
+          [this]() { errorOccurred(QLocalSocket::PeerClosedError); });
+  connect(m_socket, &QLocalSocket::errorOccurred, this,
+          &LocalSocketController::errorOccurred);
+  connect(m_socket, &QLocalSocket::readyRead, this,
+          &LocalSocketController::readData);
+
   logger.debug() << "Connecting to:" << m_path;
-  m_socket->abort();
   m_socket->connectToServer(m_path);
 }
 
@@ -179,9 +186,9 @@ void LocalSocketController::cleanupBackendLogs() {
 
 void LocalSocketController::readData() {
   logger.debug() << "Reading";
-
   Q_ASSERT(m_socket);
   Q_ASSERT(m_daemonState == eInitializing || m_daemonState == eReady);
+
   QByteArray input = m_socket->readAll();
   m_buffer.append(input);
 
@@ -329,6 +336,9 @@ void LocalSocketController::parseCommand(const QByteArray& command) {
 void LocalSocketController::write(const QJsonObject& message,
                                   const QString& expectedResponseType,
                                   int timeout) {
+  Q_ASSERT(m_socket);
+  Q_ASSERT(m_daemonState == eInitializing || m_daemonState == eReady);
+
   QByteArray payload = QJsonDocument(message).toJson(QJsonDocument::Compact);
   payload.append('\n');
 
@@ -347,26 +357,25 @@ void LocalSocketController::write(const QJsonObject& message,
     m_responseTimeouts.append(t);
   }
 
-  Q_ASSERT(m_socket);
   m_socket->write(payload);
   m_socket->flush();
 }
 
-void LocalSocketController::clearTimeout(const QString& responseType) {
+void LocalSocketController::clearTimeout(const QString& respType) {
   // We assume that responses arrive in the same order, the local socket
   // API has no mechanism to detect out-of-order responses, and any change
   // here to add such a mechanism would risk a compatibility issue.
-  for (QTimer* t : m_responseTimeouts) {
-    QVariant timerResponseType = t->property("responseType");
-    if (timerResponseType.typeId() != QMetaType::QString) {
-      continue;
+  bool found = false;
+  m_responseTimeouts.removeIf([respType, &found](QTimer* timer) {
+    QVariant qv = timer->property("responseType");
+    if (found || (qv.typeId() != QMetaType::QString) ||
+        (qv.toString() != respType)) {
+      return false;
     }
-    if (timerResponseType.toString() != responseType) {
-      continue;
-    }
-    m_responseTimeouts.removeOne(t);
-    delete t;
-  }
+    found = true;
+    delete timer;
+    return true;
+  });
 }
 
 void LocalSocketController::clearAllTimeouts() {

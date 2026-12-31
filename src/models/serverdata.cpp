@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include "controller.h"
 #include "leakdetector.h"
 #include "localizer.h"
 #include "logger.h"
@@ -210,7 +211,38 @@ Server::ObfuscationMethod ServerData::currentObfuscationMethod() {
 }
 
 bool ServerData::supportsCurrentObfuscationMethod() {
-  return exitServer().supportObfuscationMethod(currentObfuscationMethod());
+  const Server& server = obfuscationOnExitHop() ? exitServer() : entryServer();
+  return server.supportObfuscationMethod(currentObfuscationMethod());
+}
+
+bool ServerData::obfuscationOnExitHop() const {
+  Controller* controller = MozillaVPN::instance()->controller();
+  return !multihop() || (controller && !controller->multihopSupported());
+}
+
+bool ServerData::currentCityOffersObfuscationMethod(
+    SettingsHolder::ObfuscationPolicy obfuscationPolicy) {
+  Server::ObfuscationMethod method =
+      obfuscationPolicyToObfuscationMethod(obfuscationPolicy);
+
+  const bool exitHop = obfuscationOnExitHop();
+  const QString& countryCode = exitHop ? m_exitCountryCode : m_entryCountryCode;
+  const QString& cityName = exitHop ? m_exitCityName : m_entryCityName;
+
+  return MozillaVPN::instance()
+      ->serverCountryModel()
+      ->cityOffersObfuscationMethod(countryCode, cityName, method);
+}
+
+bool ServerData::cityOffersSelectedObfuscationMethod(const QString& countryCode,
+                                                     const QString& cityName) {
+  Server::ObfuscationMethod method = obfuscationPolicyToObfuscationMethod(
+      static_cast<SettingsHolder::ObfuscationPolicy>(
+          SettingsHolder::instance()->obfuscationPolicy()));
+
+  return MozillaVPN::instance()
+      ->serverCountryModel()
+      ->cityOffersObfuscationMethod(countryCode, cityName, method);
 }
 
 void ServerData::changeServer(const QString& countryCode,
@@ -280,10 +312,9 @@ QList<Server> ServerData::getServerList(
 }
 
 const QList<Server> ServerData::exitServers() const {
-  // Obfuscation is not needed on multihop exit servers
-  return getServerList(
-      m_exitCountryCode, m_exitCityName,
-      multihop() ? Server::NoObfuscation : currentObfuscationMethod());
+  return getServerList(m_exitCountryCode, m_exitCityName,
+                       obfuscationOnExitHop() ? currentObfuscationMethod()
+                                              : Server::NoObfuscation);
 }
 
 const QList<Server> ServerData::entryServers() const {
@@ -292,7 +323,8 @@ const QList<Server> ServerData::entryServers() const {
   }
 
   return getServerList(m_entryCountryCode, m_entryCityName,
-                       currentObfuscationMethod());
+                       obfuscationOnExitHop() ? Server::NoObfuscation
+                                              : currentObfuscationMethod());
 }
 
 void ServerData::setEntryServerPublicKey(const QString& publicKey) {
