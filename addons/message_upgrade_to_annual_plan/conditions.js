@@ -40,7 +40,6 @@
       // After 87 days into the subscription, re-surface the message (undimiss, unread, updating timestamp)
       else if (now >= eightySevenDaysAfterSubscriptionStarted) {
         api.addon.date = eightySevenDaysAfterSubscriptionStarted / 1000
-        api.addon.resetMessage()
         condition.enable()
       }
     }
