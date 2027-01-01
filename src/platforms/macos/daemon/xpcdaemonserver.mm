@@ -25,7 +25,6 @@ Logger logger("XpcDaemonServer");
 @property (readonly) NSXPCInterface* daemonInterface;
 
 - (id)initWithObject:(Daemon*)daemon;
-+ (NSString*)getTeamIdentifier:(SecTaskRef)task;
 @end
 
 XpcDaemonServer::XpcDaemonServer(Daemon* daemon) : QObject(daemon) {
@@ -92,8 +91,8 @@ XpcDaemonServer::~XpcDaemonServer() {
 - (id)initWithObject:(Daemon*)daemon {
   self = [super init];
   self.daemon = daemon;
-  _clientInterface = [NSXPCInterface interfaceWithProtocol:@protocol(XpcClientProtocol)];
-  _daemonInterface = [NSXPCInterface interfaceWithProtocol:@protocol(XpcDaemonProtocol)];
+  _clientInterface = [[NSXPCInterface interfaceWithProtocol:@protocol(XpcClientProtocol)] retain];
+  _daemonInterface = [[NSXPCInterface interfaceWithProtocol:@protocol(XpcDaemonProtocol)] retain];
 
   SecCodeRef code;
   OSStatus status = SecCodeCopySelf(kSecCSDefaultFlags, &code);
@@ -110,7 +109,7 @@ XpcDaemonServer::~XpcDaemonServer() {
   } else {
     const void* team = CFDictionaryGetValue(dict, kSecCodeInfoTeamIdentifier);
     if (team) {
-      self.teamIdentifier = [NSString stringWithString:(NSString*)team];
+      self.teamIdentifier = (NSString*)team;
       logger.debug() << "Signing team identifier:" << self.teamIdentifier;
     }
     CFRelease(dict);
@@ -118,25 +117,6 @@ XpcDaemonServer::~XpcDaemonServer() {
 
   CFRelease(code);
   return self;
-}
-
-+ (NSString*) getTeamIdentifier:(SecTaskRef)task {
-  CFErrorRef error = nullptr;
-  CFStringRef cfTeamId = CFSTR("com.apple.developer.team-identifier");
-  CFTypeRef result = SecTaskCopyValueForEntitlement(task, cfTeamId, &error);
-  if (error != nullptr) {
-    logger.warning() << "Failed to determine team identifier";
-    CFRelease(error);
-    return nil;
-  }
-
-  if (CFGetTypeID(result) == CFStringGetTypeID()) {
-    NSString* teamIdentifier = static_cast<NSString*>(result);
-    [teamIdentifier autorelease];
-    return teamIdentifier;
-  }
-  CFRelease(result);
-  return nil;
 }
 
 - (BOOL)         listener:(NSXPCListener *) listener
@@ -238,8 +218,8 @@ void XpcDaemonSession::invokeClient(SEL selector) {
 
   QSharedPointer<QAtomicInt> backlog(m_backlog);
   NSObject* remote = m_connection.remoteObjectProxy;
-  NSMethodSignature* sig = [[remote methodSignatureForSelector:selector] autorelease];
-  NSInvocation* invocation = [[NSInvocation invocationWithMethodSignature:sig] autorelease];
+  NSMethodSignature* sig = [remote methodSignatureForSelector:selector];
+  NSInvocation* invocation = [NSInvocation invocationWithMethodSignature:sig];
   [invocation setSelector:selector];
   [invocation invokeWithTarget:remote];
   [m_connection scheduleSendBarrierBlock:^{ backlog->fetchAndSubOrdered(1); }];
@@ -255,8 +235,8 @@ void XpcDaemonSession::invokeClient(SEL selector, T arg) {
 
   QSharedPointer<QAtomicInt> backlog(m_backlog);
   NSObject* remote = m_connection.remoteObjectProxy;
-  NSMethodSignature* sig = [[remote methodSignatureForSelector:selector] autorelease];
-  NSInvocation* invocation = [[NSInvocation invocationWithMethodSignature:sig] autorelease];
+  NSMethodSignature* sig = [remote methodSignatureForSelector:selector];
+  NSInvocation* invocation = [NSInvocation invocationWithMethodSignature:sig];
   [invocation setSelector:selector];
   [invocation setArgument:&arg atIndex:2];
   [invocation invokeWithTarget:remote];
