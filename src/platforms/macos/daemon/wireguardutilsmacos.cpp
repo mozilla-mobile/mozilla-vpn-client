@@ -16,6 +16,7 @@
 #include <sys/un.h>
 
 #include <QByteArray>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
 #include <QLocalSocket>
@@ -424,10 +425,7 @@ bool WireguardUtilsMacos::excludeLocalNetworks(const QList<IPAddress>& routes) {
 }
 
 QString WireguardUtilsMacos::uapiCommand(const QString& command) {
-  QTimer uapiTimeout;
-  uapiTimeout.setSingleShot(true);
-  uapiTimeout.start(WG_TUN_PROC_TIMEOUT);
-
+  QDeadlineTimer uapiTimeout(WG_TUN_PROC_TIMEOUT);
   QLocalSocket socket;
   socket.connectToServer(uapiSocket(m_ifname), QIODevice::ReadWrite);
   if (!socket.waitForConnected(WG_TUN_PROC_TIMEOUT)) {
@@ -443,13 +441,14 @@ QString WireguardUtilsMacos::uapiCommand(const QString& command) {
   }
   socket.write(message);
 
+  // Wait for a reply from the socket.
   QByteArray reply;
   while (!reply.contains("\n\n")) {
-    if (!uapiTimeout.isActive()) {
+    qint64 remainder = uapiTimeout.remainingTime();
+    if (uapiTimeout.hasExpired() || !socket.waitForReadyRead(remainder)) {
       logger.error() << "UAPI command timed out";
       return QString();
     }
-    QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
     reply.append(socket.readAll());
   }
 

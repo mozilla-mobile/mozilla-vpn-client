@@ -9,8 +9,13 @@
 
 #include <QAtomicInt>
 #include <QObject>
+#include <QSharedPointer>
+#include <QtDarwinHelpers>
 
 #include "daemon/daemon.h"
+
+Q_FORWARD_DECLARE_OBJC_CLASS(NSXPCConnection);
+Q_FORWARD_DECLARE_OBJC_CLASS(NSXPCListener);
 
 class XpcDaemonServer final : public QObject {
   Q_OBJECT
@@ -20,7 +25,7 @@ class XpcDaemonServer final : public QObject {
   ~XpcDaemonServer();
 
  private:
-  void* m_listener = nullptr;
+  NSXPCListener* m_listener = nullptr;
 };
 
 // And a little helper to manage async responses.
@@ -28,10 +33,8 @@ class XpcDaemonSession final : public QObject {
   Q_OBJECT
 
  public:
-  XpcDaemonSession(Daemon* daemon, void* connection);
-
-  template <typename T>
-  T invokeDaemon(T (Daemon::*method)(void));
+  XpcDaemonSession(Daemon* daemon, NSXPCConnection* connection);
+  ~XpcDaemonSession();
 
  public slots:
   void connected(const QString& pubkey);
@@ -43,8 +46,8 @@ class XpcDaemonSession final : public QObject {
   template <typename T>
   void invokeClient(SEL selector, T arg);
 
-  QAtomicInt m_backlog;
-  void* m_connection = nullptr;
+  QSharedPointer<QAtomicInt> m_backlog;
+  NSXPCConnection* m_connection = nullptr;
 };
 
 #endif  // XPCDAEMONSERVER_H
