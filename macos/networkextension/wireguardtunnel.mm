@@ -363,16 +363,6 @@ static void wgLog(const char* msg) {
     close(m_rtsock);
     m_rtsock = -1;
   }
-
-}
-
-- (void)cancelTunnelWithError:(NSError*)error {
-  if (self.peer) {
-    [self.peer cancelWithError:error];
-    self.peer = nil;
-  }
-
-  [self shutdownTunnel];
 }
 
 - (int)getTunfd {

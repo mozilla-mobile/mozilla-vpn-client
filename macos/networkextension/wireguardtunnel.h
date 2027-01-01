@@ -18,8 +18,6 @@
 - (void)stopTunnelWithReason:(NEProviderStopReason)reason
            completionHandler:(void (^)())completionHandler;
 
-- (void)cancelTunnelWithError:(NSError*)error;
-
 - (NSError*)setTunnelAddress:(nw_endpoint_t)endpoint;
 
 - (void)setRoutes:(id)routes;

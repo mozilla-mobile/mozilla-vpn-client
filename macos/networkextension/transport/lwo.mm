@@ -4,7 +4,7 @@
 
 #import "lwo.h"
 
-#include <sys/random.h>
+#include <stdlib.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 
@@ -52,6 +52,7 @@ extern "C" {
     m_version = 0;
   }
 
+  arc4random_stir();
   return self;
 }
 
@@ -169,9 +170,13 @@ extern "C" {
 }
 
 - (void)send:(NSData*)dgram {
+  if (dgram.length < WG_MSG_LEN_MIN) {
+    // Packet appears to be truncated.
+    return;
+  }
+
   const uint8_t* packet = (const uint8_t *)dgram.bytes;
   uint8_t msg_type = packet[0];
-
   if (m_version >= 2) {
     // LWO Version 2
     uint8_t prot_len = 0;
@@ -193,18 +198,22 @@ extern "C" {
         [super send:dgram];
         return;
     }
+    if (dgram.length < prot_len) {
+      // Packet appears to be truncated.
+      return;
+    }
 
     // Encrypt the packet header.
-    uint8_t padding[256];
     uint8_t header[WG_MSG_LEN_HANDSHAKE_INIT];
     struct iovec iov[2];
     iov[0].iov_base = header;
     iov[0].iov_len = prot_len;
 
+    uint8_t padding[256];
     if (msg_type != WG_MSG_TYPE_DATA) {
       iov[1].iov_base = padding;
-      iov[1].iov_len = 1 + (rand() % sizeof(padding));
-      getentropy(padding, iov[1].iov_len);
+      iov[1].iov_len = 1 + (arc4random() % sizeof(padding));
+      arc4random_buf(padding, iov[1].iov_len);
     } else {
       iov[1].iov_base = (uint8_t*)packet + WG_MSG_LEN_DATA_HEADER;
       iov[1].iov_len = dgram.length - WG_MSG_LEN_DATA_HEADER;
@@ -250,6 +259,10 @@ extern "C" {
         [super send:dgram];
         return;
     }
+    if (dgram.length < prot_len) {
+      // Packet appears to be truncated.
+      return;
+    }
 
     // Obfuscate the protected region.
     uint8_t header[WG_MSG_LEN_HANDSHAKE_INIT];
@@ -257,7 +270,7 @@ extern "C" {
       header[i] = packet[i] ^ m_serverkey.key[i % 32];
     }
     // Finalize byte 1.
-    header[1] = (rand() & 0x7f) | 0x80;
+    header[1] = (arc4random() & 0x7f) | 0x80;
 
     struct iovec iov[2];
     iov[0].iov_base = header;
