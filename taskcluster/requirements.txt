@@ -558,9 +558,9 @@ mozilla-repo-urls==0.2.2 \
     # via
     #   -r taskcluster/requirements.in
     #   taskcluster-taskgraph
-mozilla-taskgraph==5.0.1 \
-    --hash=sha256:37d47618f15dc647954bf2cc54d119c6c8be573a85c4de2fe2e30e8f7aea5868 \
-    --hash=sha256:622b9809872eb818e2f43b9ad45bfa38359840727aa21c06296a5fb7410365f3
+mozilla-taskgraph==6.0.0 \
+    --hash=sha256:0423a9a2f5728ceca6d08ccf06343af6587129f2c177ababc84608973d2768ba \
+    --hash=sha256:6f4cba99499c4643cabd53707ccf5b60d7b831f7d64d3581b67d7f4e209fd62e
     # via -r taskcluster/requirements.in
 msgspec==0.21.1 \
     --hash=sha256:0d03867786e5d7ba25d666df4b11320c27170f4aeafcb8e3a8b0a50a4fb742ca \
@@ -1011,9 +1011,9 @@ taskcluster==101.1.0 \
     --hash=sha256:44f0bfd00769e4c897ae84f19fb7a576dfe23975f30ba66381d118169edb174c \
     --hash=sha256:9b2c2310ca95e144bab68e1a2953efa9837fa93eafd9866bf748e4bfb0956596
     # via taskcluster-taskgraph
-taskcluster-taskgraph==24.3.0 \
-    --hash=sha256:2bf8c165244ea8c190632f61dec5414ae56a807d8bbbee21a8cd94bbbdc4ccba \
-    --hash=sha256:bb1282a3f7b92c786bd27e5e914181a0dc71a17a056fca2d981e3a2b2fd7b21e
+taskcluster-taskgraph==25.2.0 \
+    --hash=sha256:826f418c2a18502d7677319da4d076d0cbf75a2b0382a8301a0e33b001ed0fa7 \
+    --hash=sha256:ad46fb99603ecf4c604613ab16d31e18f32facc0a75d4334aee58f8f188d43c4
     # via
     #   -r taskcluster/requirements.in
     #   mozilla-taskgraph
