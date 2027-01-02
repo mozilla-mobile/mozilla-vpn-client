@@ -104,6 +104,8 @@ Additionally, a [split-tunneling](https://github.com/mullvad/win-split-tunnel) d
 used by the VPN to allow some applications to access the network directly and bypass the VPN. The daemon will check for
 this driver at startup, and register it for split tunneling if possible.
 
+Because Mozilla VPN and Mullvad VPN use the same split-tunnel driver, the daemon disables split tunneling (the Excluded apps feature) when it detects the Mullvad VPN service installed on the device, even if Mullvad VPN is not running. In that case the client reports `splitTunnelDisabled:conflict` and explains the conflict in place of the excluded apps list. Uninstalling Mullvad VPN and restarting the computer removes the conflict.
+
 ### Android Service
 
 The Android daemon is a [Service](https://developer.android.com/develop/background-work/services) configure to run in
