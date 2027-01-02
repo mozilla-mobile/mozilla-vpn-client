@@ -12,12 +12,10 @@
 #include <QHostAddress>
 #include <QScopeGuard>
 
+#include "daemon/mtu.h"
 #include "daemon/wireguardutils.h"
 #include "leakdetector.h"
 #include "logger.h"
-
-constexpr uint32_t ETH_MTU = 1500;
-constexpr uint32_t WG_MTU_OVERHEAD = 80;
 
 namespace {
 Logger logger("IPUtilsLinux");
@@ -38,8 +36,6 @@ bool IPUtilsLinux::addInterfaceIPs(const InterfaceConfig& config) {
 }
 
 bool IPUtilsLinux::setMTUAndUp(const InterfaceConfig& config) {
-  Q_UNUSED(config);
-
   // Create socket file descriptor to perform the ioctl operations on
   int sockfd = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
   if (sockfd < 0) {
@@ -56,7 +52,8 @@ bool IPUtilsLinux::setMTUAndUp(const InterfaceConfig& config) {
   // FIXME: We need to know how many layers deep this particular
   // interface is into a tunnel to work effectively. Otherwise
   // we will run into fragmentation issues.
-  ifr.ifr_mtu = ETH_MTU - WG_MTU_OVERHEAD;
+  ifr.ifr_mtu = Mtu::interfaceMtu(config);
+  logger.debug() << "Setting MTU to" << ifr.ifr_mtu;
   int ret = ioctl(sockfd, SIOCSIFMTU, &ifr);
   if (ret) {
     logger.error() << "Failed to set MTU -- Return code: " << ret;

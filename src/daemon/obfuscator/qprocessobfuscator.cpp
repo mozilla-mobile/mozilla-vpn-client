@@ -133,6 +133,9 @@ QStringList QProcessObfuscator::buildArgs(const InterfaceConfig& config,
     case Server::ObfuscationMethod::UdpOverTcp:
       args << QStringLiteral("udp-over-tcp");
       break;
+    case Server::ObfuscationMethod::Shadowsocks:
+      args << QStringLiteral("shadowsocks");
+      break;
     case Server::ObfuscationMethod::LWO:
       args << QStringLiteral("lwo");
       args << QStringLiteral("--lwo-version")

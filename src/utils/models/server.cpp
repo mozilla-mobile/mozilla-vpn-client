@@ -5,6 +5,7 @@
 #include "server.h"
 
 #include <QDateTime>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -42,6 +43,8 @@ Server& Server::operator=(const Server& other) {
   m_cityName = other.m_cityName;
   m_supportsLwoV1 = other.m_supportsLwoV1;
   m_supportsLwoV2 = other.m_supportsLwoV2;
+  m_shadowsocksIpv4AddrsIn = other.m_shadowsocksIpv4AddrsIn;
+  m_shadowsocksIpv6AddrsIn = other.m_shadowsocksIpv6AddrsIn;
 
   return *this;
 }
@@ -118,6 +121,10 @@ bool Server::fromJson(const QJsonObject& obj) {
   }
 
   // Server features / obfuscation methods
+  m_supportsLwoV1 = false;
+  m_supportsLwoV2 = false;
+  QStringList ssIpv4AddrsIn;
+  QStringList ssIpv6AddrsIn;
   QJsonValue features = obj.value("features");
   if (features.isObject()) {
     QJsonObject featuresObj = features.toObject();
@@ -128,6 +135,24 @@ bool Server::fromJson(const QJsonObject& obj) {
     QJsonValue supportsLWOv2 = featuresObj.value("lwo_v2");
     if (supportsLWOv2.isObject()) {
       m_supportsLwoV2 = true;
+    }
+    // Shadowsocks relays expose dedicated ingress addresses that accept
+    // Shadowsocks on any port:
+    QJsonValue shadowsocks = featuresObj.value("shadowsocks");
+    if (shadowsocks.isObject()) {
+      const QJsonArray addrIn =
+          shadowsocks.toObject().value("addr_in").toArray();
+      for (const QJsonValue& value : addrIn) {
+        QHostAddress address;
+        if (!value.isString() || !address.setAddress(value.toString())) {
+          continue;
+        }
+        if (address.protocol() == QAbstractSocket::IPv4Protocol) {
+          ssIpv4AddrsIn.append(address.toString());
+        } else if (address.protocol() == QAbstractSocket::IPv6Protocol) {
+          ssIpv6AddrsIn.append(address.toString());
+        }
+      }
     }
   }
 
@@ -141,6 +166,8 @@ bool Server::fromJson(const QJsonObject& obj) {
   m_weight = weight.toInt();
   m_socksName = socks5_name.toString();
   m_multihopPort = multihop_port.toInt();
+  m_shadowsocksIpv4AddrsIn.swap(ssIpv4AddrsIn);
+  m_shadowsocksIpv6AddrsIn.swap(ssIpv6AddrsIn);
 
   return true;
 }
@@ -170,14 +197,12 @@ bool Server::supportObfuscationMethod(const ObfuscationMethod method) const {
       [[fallthrough]];
     case UdpOverTcp:
       return true;
+    case Shadowsocks:
+      return !m_shadowsocksIpv4AddrsIn.isEmpty() ||
+             !m_shadowsocksIpv6AddrsIn.isEmpty();
     case LWO:
       return m_supportsLwoV1 || m_supportsLwoV2;
     case Masque:
-      [[fallthrough]];
-    case Shadowsocks:
-      // Shadowsocks currently falls under false as it looks like it's not
-      // supported by the server itself but we should communicate to the server
-      // through a relay and this requires changes in the guardian api
       [[fallthrough]];
     default:
       return false;
@@ -242,4 +267,20 @@ uint32_t Server::choosePort(bool tcp) const {
   }
   Q_ASSERT(port != 0);
   return port;
+}
+
+static QString pickAddress(const QStringList& addresses) {
+  if (addresses.isEmpty()) {
+    return QString();
+  }
+  return addresses.at(
+      QRandomGenerator::global()->bounded(static_cast<int>(addresses.size())));
+}
+
+QString Server::chooseShadowsocksIpv4AddrIn() const {
+  return pickAddress(m_shadowsocksIpv4AddrsIn);
+}
+
+QString Server::chooseShadowsocksIpv6AddrIn() const {
+  return pickAddress(m_shadowsocksIpv6AddrsIn);
 }

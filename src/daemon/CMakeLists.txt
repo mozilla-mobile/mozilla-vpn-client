@@ -10,6 +10,7 @@ add_library(mzdaemon STATIC
     daemonlocalserverconnection.h
     dnsutils.h
     iputils.h
+    mtu.h
     wireguardutils.h
     mock/dnsutilsmock.cpp
     mock/dnsutilsmock.h

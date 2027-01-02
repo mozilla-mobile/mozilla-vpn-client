@@ -170,10 +170,14 @@ void IOSController::activate(const InterfaceConfig& config, Controller::Reason r
         obfuscationPolicy == SettingsHolder::ObfuscationPolicy::LwoOverPort53) {
       return 53;
     }
-    if (config.m_obfuscationMethod == Server::ObfuscationMethod::UdpOverTcp) {
-      return server.chooseTcpPort();
+    switch (config.m_obfuscationMethod) {
+      case Server::ObfuscationMethod::UdpOverTcp:
+        return server.chooseTcpPort();
+      case Server::ObfuscationMethod::Shadowsocks:
+        return server.shadowsocksPort();
+      default:
+        return server.choosePort();
     }
-    return server.choosePort();
   };
 
   const QList<Server> fallbackServers = mainServerData.backupServers(config.m_serverPublicKey);

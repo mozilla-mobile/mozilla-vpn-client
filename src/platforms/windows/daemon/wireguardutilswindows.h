@@ -45,6 +45,7 @@ class WireguardUtilsWindows final : public WireguardUtils {
   WireguardUtilsWindows(QObject* parent, WindowsFirewall* fw,
                         std::unique_ptr<WireGuardAPI> wireguard_api);
   void buildMibForwardRow(const IPAddress& prefix, void* row);
+  bool setInterfaceMtu(NET_LUID luid, ADDRESS_FAMILY family, ULONG mtu);
 
   quint64 m_luid = 0;
   std::unique_ptr<WireGuardAPI> m_wireguard_api;

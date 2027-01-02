@@ -100,6 +100,29 @@ Rectangle {
         }
 
         IPAddress {
+            ipAddressText: VPNCurrentServer.shadowsocksIpv4Address !== ""
+                ? VPNCurrentServer.shadowsocksIpv4Address + ":" + VPNCurrentServer.shadowsocksPort
+                : ""
+            ipVersionText: "Shadowsocks endpoint IP:"
+            showCopyButton: true
+            stackAddress: true
+            showRotateButton: false
+            visible: showDetailedInfo && ipAddressText !== ""
+            Layout.topMargin: MZTheme.theme.listSpacing / 2
+        }
+
+        IPAddress {
+            ipAddressText: VPNCurrentServer.shadowsocksIpv6Address !== ""
+                ? "[" + VPNCurrentServer.shadowsocksIpv6Address + "]:" + VPNCurrentServer.shadowsocksPort
+                : ""
+            ipVersionText: "Shadowsocks endpoint IPv6:"
+            showCopyButton: true
+            stackAddress: true
+            showRotateButton: false
+            visible: showDetailedInfo && ipAddressText !== ""
+        }
+
+        IPAddress {
             ipAddressText: VPNCurrentServer.exitServerIpv4Address
             ipVersionText: "Exit Server endpoint IP:"
             showCopyButton: true

@@ -19,6 +19,7 @@
 #include <QScopeGuard>
 #include <QUuid>
 
+#include "daemon/mtu.h"
 #include "daemon/obfuscator/qprocessobfuscator.h"
 #include "dbustypes.h"
 #include "leakdetector.h"
@@ -405,6 +406,7 @@ void NetmgrController::activate(const InterfaceConfig& config,
   m_ipv4config.insert("route-data", ipv4routes);
   m_ipv6config.insert("route-data", ipv6routes);
   m_wireguard.insert("peers", peers);
+  m_wireguard.insert("mtu", (uint)Mtu::interfaceMtu(config));
 
   // Keep the server details for later.
   m_serverPublicKey = config.m_serverPublicKey;
